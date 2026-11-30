@@ -1,0 +1,93 @@
+export type VersionType = "release" | "snapshot" | "old_beta" | "old_alpha";
+
+export interface McVersion {
+  id: string;
+  type: VersionType;
+  url: string;
+  time: string;
+  release_time: string;
+}
+
+export interface VersionLatest {
+  release: string;
+  snapshot: string;
+}
+
+export interface VersionManifest {
+  latest: VersionLatest;
+  versions: McVersion[];
+}
+
+export interface Library {
+  name: string;
+  downloads: any;
+  rules: any;
+  natives: any;
+}
+
+export interface AssetIndex {
+  id: string;
+  sha1: string;
+  size: number;
+  total_size: number;
+  url: string;
+}
+
+export interface Download {
+  path: string;
+  url: string;
+  size: number;
+  sha1: string;
+}
+
+export interface VersionDownloads {
+  client: Download;
+  server?: Download;
+}
+
+export interface VersionDetail {
+  id: string;
+  type: string;
+  main_class: string;
+  minecraft_arguments?: string;
+  game_arguments?: any[];
+  libraries: Library[];
+  asset_index: AssetIndex;
+  assets: string;
+  downloads: VersionDownloads;
+  arguments: any;
+}
+
+export type ProfileType = "microsoft" | "mojang" | "offline";
+
+export interface Profile {
+  id: string;
+  name: string;
+  type: ProfileType;
+  access_token?: string;
+  username?: string;
+  uuid?: string;
+  version: string;
+  last_played?: string;
+  avatar?: string;
+  default: boolean;
+}
+
+export interface LaunchRequest {
+  profile_id: string;
+  version_id: string;
+  game_dir?: string;
+  max_memory?: number;
+  quick_play?: boolean;
+  custom_resolution?: boolean;
+  width?: number;
+  height?: number;
+}
+
+export interface LaunchResult {
+  success: boolean;
+  message: string;
+  command?: string;
+}
+
+export type Tab = "news" | "installations";

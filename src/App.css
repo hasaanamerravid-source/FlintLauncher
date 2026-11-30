@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Custom scrollbar + base styling */
+@layer base {
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: #404040 #1a1a1a;
+  }
+  body {
+    margin: 0;
+    background: #1a1a1a;
+    color: #fff;
+    font-family: "Minecraft", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  #app {
+    height: 100vh;
+    width: 100vw;
+    overflow: hidden;
+  }
+}
+
+@layer components {
+  .animate-in { animation: animate-in 0.3s ease-out both; }
+  .fade-in { animation-name: fade-in; }
+  .slide-in-from-right-2 { animation-name: slide-in-from-right-2; }
+}
+
+@keyframes animate-in {
+  from { opacity: 0; transform: translateX(100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes slide-in-from-right-2 { from { transform: translateX(0.5rem); } to { transform: translateX(0); } }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: #1a1a1a; }
+::-webkit-scrollbar-thumb { background: #404040; border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: #505050; }
+
+button:focus-visible { outline: 2px solid #4caf50; outline-offset: 2px; }
