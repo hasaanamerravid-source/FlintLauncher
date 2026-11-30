@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - minecraft-launcher-1to1-offline
     tags:
       - 'minecraft-launcher-v*'
   release:
