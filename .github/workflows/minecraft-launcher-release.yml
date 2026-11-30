@@ -1,0 +1,107 @@
+name: Minecraft Launcher Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - 'minecraft-launcher-v*'
+  release:
+    types: [created]
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: Build & release ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+            targets: x86_64-pc-windows-msvc
+            bundle: "msi,nsis"
+          - os: ubuntu-22.04
+            platform: linux-x64
+            targets: x86_64-unknown-linux-gnu
+            bundle: "deb,appimage,rpm"
+          - os: macos-latest
+            platform: macos-universal
+            targets: "aarch64-apple-darwin,x86_64-apple-darwin"
+            bundle: "app,dmg"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ${{ matrix.os }}-cargo-${{ hashFiles('src-tauri/Cargo.lock') }}
+          restore-keys: |
+            ${{ matrix.os }}-cargo-
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install system dependencies (Linux)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev libssl-dev \
+            libayatana-appindicator3-dev patchelf
+
+      - name: Install frontend dependencies
+        run: |
+          npm install --no-audit --no-fund || npm run install:curl
+
+      - name: Build app bundle (Tauri)
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: minecraft-launcher-v__VERSION__
+          releaseName: 'Minecraft Launcher v__VERSION__'
+          releaseBody: |
+            See `README.md` for details. Offline accounts + self-update included.
+          releaseDraft: true
+          prerelease: false
+          args: --bundles ${{ matrix.bundle }}
+          includeUpdaterJson: true
+
+      - name: Upload raw artifacts (in addition to Release assets)
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-launcher-${{ matrix.platform }}
+          path: |
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.deb
+            src-tauri/target/release/bundle/**/*.rpm
+            src-tauri/target/release/bundle/**/*.AppImage
+            src-tauri/target/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.app.tar.gz
+            src-tauri/target/release/bundle/**/*.nsis.zip
+            src-tauri/target/release/bundle/**/*.sig
+          if-no-files-found: ignore

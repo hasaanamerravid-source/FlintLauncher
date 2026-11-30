@@ -1,0 +1,32 @@
+{
+  "name": "minecraft-launcher",
+  "productName": "Minecraft Launcher",
+  "version": "1.0.0",
+  "description": "Minecraft Java Edition Launcher (1:1 clone) with offline support",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "vite",
+    "dev": "vite",
+    "build": "vite build",
+    "serve": "vite preview",
+    "tauri": "tauri",
+    "install:curl": "node scripts/curl-install.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "solid-js": "^1.9.3",
+    "@tauri-apps/api": "^2",
+    "@tauri-apps/plugin-opener": "^2",
+    "@tauri-apps/plugin-updater": "^2",
+    "tailwindcss": "^3.4.1",
+    "postcss": "^8.4.31",
+    "autoprefixer": "^10.4.16"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3",
+    "vite": "^8.0.16",
+    "vite-plugin-solid": "^2.11.12",
+    "@tauri-apps/cli": "^2"
+  }
+}
