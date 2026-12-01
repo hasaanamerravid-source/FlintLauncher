@@ -7,6 +7,7 @@ import {
   playSelected,
   selectedInstalled,
   selectedVersion,
+  showNews,
   showToast,
 } from "../store";
 import { NEWS_ARTICLES, type NewsArticle } from "../data/news";
@@ -79,11 +80,13 @@ function PlayTab() {
         </div>
       </div>
 
-      <div class="news-strip">
-        <For each={NEWS_ARTICLES}>
-          {(newsArticle) => <NewsCard article={newsArticle} onOpen={setArticle} />}
-        </For>
-      </div>
+      <Show when={showNews()}>
+        <div class="news-strip">
+          <For each={NEWS_ARTICLES}>
+            {(newsArticle) => <NewsCard article={newsArticle} onOpen={setArticle} />}
+          </For>
+        </div>
+      </Show>
 
       <Show when={article()}>
         {(current) => (

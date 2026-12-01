@@ -52,10 +52,12 @@ export interface VersionDetail {
   minecraft_arguments?: string;
   game_arguments?: any[];
   libraries: Library[];
-  asset_index: AssetIndex;
-  assets: string;
-  downloads: VersionDownloads;
-  arguments: any;
+  asset_index?: AssetIndex;
+  assets?: string;
+  downloads?: VersionDownloads;
+  arguments?: any;
+  inherits_from?: string;
+  java_version?: { component?: string; major_version?: number };
 }
 
 export type ProfileType = "microsoft" | "mojang" | "offline";

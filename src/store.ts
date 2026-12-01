@@ -61,6 +61,82 @@ export const [error, setError] = createSignal<string | null>(null);
 export const [gameDir, setGameDir] = createSignal<string>("");
 export const [javaInstalled, setJavaInstalled] = createSignal(false);
 
+// ---------------------------------------------------------------------------
+// Customization (persisted in localStorage)
+// ---------------------------------------------------------------------------
+const SETTINGS_KEY = "flintlauncher.settings";
+
+interface FlintSettings {
+  accentColor: string;
+  reduceMotion: boolean;
+  showNews: boolean;
+  installationIcons: Record<string, string>;
+}
+
+function loadSettings(): FlintSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) return { ...defaultSettings(), ...JSON.parse(raw) };
+  } catch {
+    /* ignore */
+  }
+  return defaultSettings();
+}
+
+function defaultSettings(): FlintSettings {
+  return {
+    accentColor: "#3b82f6",
+    reduceMotion: false,
+    showNews: true,
+    installationIcons: {},
+  };
+}
+
+const initialSettings = loadSettings();
+export const [accentColor, setAccentColor] = createSignal(initialSettings.accentColor);
+export const [reduceMotion, setReduceMotion] = createSignal(initialSettings.reduceMotion);
+export const [showNews, setShowNews] = createSignal(initialSettings.showNews);
+export const [installationIcons, setInstallationIcons] = createSignal<Record<string, string>>(
+  initialSettings.installationIcons,
+);
+
+function persistSettings() {
+  const payload: FlintSettings = {
+    accentColor: accentColor(),
+    reduceMotion: reduceMotion(),
+    showNews: showNews(),
+    installationIcons: installationIcons(),
+  };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function updateAccentColor(color: string) {
+  setAccentColor(color);
+  persistSettings();
+}
+
+export function updateReduceMotion(value: boolean) {
+  setReduceMotion(value);
+  persistSettings();
+}
+
+export function updateShowNews(value: boolean) {
+  setShowNews(value);
+  persistSettings();
+}
+
+export function setInstallationIcon(versionId: string, icon: string) {
+  setInstallationIcons((prev) => {
+    const next = { ...prev, [versionId]: icon };
+    return next;
+  });
+  persistSettings();
+}
+
 export interface JavaStatus {
   installed: boolean;
   detected_major: number | null;
@@ -558,6 +634,65 @@ export async function installUpdate(): Promise<void> {
 
 // Kept for callers that only need a manifest; the launcher never calls this
 // on startup. Installing uses the explicit install_version command.
+export async function fetchLoaderVersions(loader: string, gameVersion: string) {
+  try {
+    switch (loader) {
+      case "fabric":
+        return await invoke<string[]>("fetch_fabric_versions", { game_version: gameVersion });
+      case "quilt":
+        return await invoke<string[]>("fetch_quilt_versions", { game_version: gameVersion });
+      case "forge":
+        return await invoke<string[]>("fetch_forge_versions", { game_version: gameVersion });
+      case "neoforge":
+        return await invoke<string[]>("fetch_neoforge_versions", { game_version: gameVersion });
+      default:
+        return [];
+    }
+  } catch (e) {
+    setError(String(e));
+    return [];
+  }
+}
+
+export async function installLoader(
+  versionId: string,
+  baseVersion: string,
+  loader: string,
+  loaderVersion: string,
+) {
+  if (installRunning()) return;
+  setInstallVersionId(versionId);
+  setInstallDialogOpen(true);
+  setInstallDone(false);
+  setInstallError(null);
+  setInstallProgress(emptyProgress());
+  setInstallRunning(true);
+
+  let unlisten: UnlistenFn | undefined;
+  try {
+    unlisten = await listen<InstallProgress>("install-progress", (event) => {
+      setInstallProgress(event.payload);
+    });
+    await invoke<string>("install_loader_version", {
+      version_id: versionId,
+      base_version: baseVersion,
+      loader_type: loader,
+      loader_version: loaderVersion,
+    });
+    setSelectedVersion(versionId);
+    setInstallDone(true);
+    await refreshInstalledVersions();
+    await refreshSelectedInstalled();
+    showToast(`${loader} ${loaderVersion} is installed.`, "success");
+  } catch (e) {
+    const details = String(e);
+    setInstallError({ summary: explainInstallError(details), details });
+  } finally {
+    setInstallRunning(false);
+    unlisten?.();
+  }
+}
+
 export async function fetchVersionManifest() {
   try {
     return await invoke<VersionManifest>("fetch_versions");
