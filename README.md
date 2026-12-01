@@ -12,7 +12,8 @@
 
 ## What it does
 
-- **Minecraft: Java Edition only.** The sidebar has one game entry because this launcher supports one game.
+- **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
+- **Customizable.** Accent color, reduced motion, news cards, and per-installation icons are configurable from Settings.
 - **Offline accounts.** Create, switch, and delete local profiles without Microsoft or Mojang sign-in. Names are validated as 3 to 16 letters, numbers, or underscores.
 - **Explicit downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then shows live progress while it downloads.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, and verifies what it writes.
