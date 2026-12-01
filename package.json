@@ -1,8 +1,14 @@
 {
-  "name": "minecraft-launcher",
-  "productName": "Minecraft Launcher",
-  "version": "1.0.1",
-  "description": "Minecraft Java Edition Launcher (1:1 clone) with offline support",
+  "name": "flintlauncher",
+  "productName": "FlintLauncher",
+  "version": "1.0.2",
+  "description": "An offline-first Minecraft: Java Edition launcher.",
+  "author": "FlintLauncher contributors",
+  "homepage": "https://github.com/hasaanamerravid-source/FlintLauncher",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hasaanamerravid-source/FlintLauncher.git"
+  },
   "private": true,
   "type": "module",
   "scripts": {

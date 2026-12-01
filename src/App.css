@@ -184,6 +184,49 @@ input {
   z-index: 20;
 }
 
+.sidebar-brand {
+  height: 50px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 11px;
+  background: #2a2625;
+  border-bottom: 1px solid #211e1d;
+}
+
+.sidebar-brand img {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 6px;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.45));
+}
+
+.sidebar-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.sidebar-brand-name {
+  font-family: var(--pixel);
+  font-size: 7px;
+  line-height: 1.35;
+  letter-spacing: 0.1px;
+  color: #f3efec;
+  text-shadow: 1px 1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.sidebar-brand-tag {
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0.3px;
+  color: #a8a19c;
+  white-space: nowrap;
+}
+
 .account-button {
   height: 64px;
   flex: none;
@@ -356,16 +399,6 @@ input {
 .sidebar-tool svg {
   flex: none;
   color: #d8d1cc;
-}
-
-.sidebar-version {
-  flex: none;
-  padding: 10px 12px 11px;
-  background: #2b2726;
-  border-top: 1px solid #211e1d;
-  color: #9d9691;
-  font-size: 9px;
-  letter-spacing: 0.2px;
 }
 
 /* Account flyout ---------------------------------------------------------- */
@@ -1626,6 +1659,40 @@ input {
   word-break: break-word;
 }
 
+.install-details {
+  margin: 12px auto 0;
+  max-width: 360px;
+  text-align: left;
+  background: #151312;
+  border: 1px solid #3b3633;
+  border-radius: 2px;
+  padding: 8px 10px;
+}
+
+.install-details summary {
+  cursor: pointer;
+  color: #a8a19c;
+  font-size: 10px;
+  line-height: 1.4;
+  user-select: none;
+}
+
+.install-details summary:hover {
+  color: #d2ccc7;
+}
+
+.install-details pre {
+  margin: 8px 0 0;
+  max-height: 120px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #d9a49a;
+  font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
 .install-list {
   list-style: none;
   padding: 0;
@@ -2505,11 +2572,6 @@ input {
   .news-strip {
     flex-basis: 200px;
     height: 200px;
-  }
-
-  .sidebar-version {
-    padding-top: 7px;
-    padding-bottom: 7px;
   }
 }
 

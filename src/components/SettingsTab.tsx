@@ -6,10 +6,12 @@ import {
   checkJava,
   gameDir,
   javaInstalled,
+  javaStatus,
   memoryMb,
   openExternal,
   openGameDir,
   profile,
+  selectedVersion,
   setAccountMenuOpen,
   setGameDirectory,
   setMemoryMb,
@@ -115,15 +117,23 @@ function SettingsTab() {
           <div class="status-line">
             <span class="status-dot" classList={{ "status-dot--good": javaInstalled() }} />
             <span class="status-copy">
-              <strong>{javaInstalled() ? "Java 21+ detected" : "Java 21+ not found"}</strong>
+              <strong>
+                {javaInstalled()
+                  ? `Java ${javaStatus()?.required_major ?? 25}+ detected`
+                  : `Java ${javaStatus()?.required_major ?? 25}+ not found`}
+              </strong>
               <span>
                 {javaInstalled()
-                  ? "A compatible Java runtime is available on your PATH."
-                  : "Minecraft 1.20.5 and newer require Java 21. Install it and add it to your PATH."}
+                  ? `Java ${javaStatus()?.detected_major ?? javaStatus()?.required_major ?? 25} is available on your PATH. Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
+                  : `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer. Install it and add it to your PATH.`}
               </span>
             </span>
           </div>
-          <button type="button" class="btn btn--small btn--ghost" onClick={() => void checkJava()}>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => void checkJava(selectedVersion())}
+          >
             <JavaCup size={15} />
             Check again
           </button>
@@ -166,8 +176,8 @@ function SettingsTab() {
         </div>
         <div class="about-row">
           <div class="about-copy">
-            <strong>Minecraft Launcher</strong>
-            <span>Version {APP_VERSION} · Java Edition · offline profiles</span>
+            <strong>FlintLauncher</strong>
+            <span>Version {APP_VERSION} · Minecraft: Java Edition · offline profiles</span>
           </div>
           <UpdateButton />
         </div>
