@@ -19,7 +19,7 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
-## What changed in 1.0.2
+## What changed in 1.0.3
 
 - Fixed the installer rejecting modern Mojang metadata. The top-level client and server downloads do not contain a `path` field; library downloads still do, and the two are now parsed separately.
 - Downloads are written to a temporary file, size-checked, SHA-1 checked, then renamed into place. A dropped connection cannot leave a file that looks complete.

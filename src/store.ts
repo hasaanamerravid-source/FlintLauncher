@@ -11,7 +11,7 @@ import type {
   Tab,
 } from "./types";
 
-export const APP_VERSION = "1.0.2";
+export const APP_VERSION = "1.0.3";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 

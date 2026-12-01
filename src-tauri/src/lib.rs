@@ -554,6 +554,7 @@ async fn install_loader_version(
                             &dest,
                             Some(artifact.size),
                             Some(&artifact.sha1),
+                            &app,
                         )
                         .await?;
                     }
@@ -562,8 +563,15 @@ async fn install_loader_version(
                     for (_key, dl) in classifiers {
                         let dest = libraries_dir(&game_dir).join(&dl.path);
                         if !dest.exists() {
-                            download_file(&http, &dl.url, &dest, Some(dl.size), Some(&dl.sha1))
-                                .await?;
+                            download_file(
+                                &http,
+                                &dl.url,
+                                &dest,
+                                Some(dl.size),
+                                Some(&dl.sha1),
+                                &app,
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -591,7 +599,7 @@ async fn install_loader_version(
             };
             let installer_path = ver_dir.join("installer.jar");
             emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
-            download_file(&http, &installer_url, &installer_path, None, None).await?;
+            download_file(&http, &installer_url, &installer_path, None, None, &app).await?;
 
             // Ensure base Minecraft is installed first.
             let _ = install_version(state, app.clone(), base_version.clone()).await;
@@ -1525,6 +1533,7 @@ async fn download_file(
     dest: &Path,
     expected_size: Option<u64>,
     expected_sha1: Option<&str>,
+    app: &tauri::AppHandle,
 ) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1576,6 +1585,14 @@ async fn download_file(
                 .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
             hasher.update(&chunk);
             downloaded += chunk.len() as u64;
+            let total = expected_size.unwrap_or(downloaded).max(1);
+            emit_install(
+                &app,
+                "download",
+                format!("Downloading {}", url),
+                downloaded,
+                total,
+            );
             if expected_size.is_some_and(|size| downloaded > size) {
                 return Err(format!(
                     "Downloaded file is larger than expected (limit {} bytes).",
@@ -1648,6 +1665,19 @@ async fn install_version(
 ) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
+
+    // An install that already succeeded is not a redownload: reuse what is
+    // already on disk (version JSON, client jar, asset index).
+    if is_version_installed(state, version_id.clone()).await? {
+        emit_install(
+            &app,
+            "done",
+            "Version already installed.".to_string(),
+            100,
+            100,
+        );
+        return Ok(format!("Minecraft {} is already installed.", version_id));
+    }
 
     emit_install(
         &app,
@@ -1729,6 +1759,7 @@ async fn install_version(
         &idx_path,
         Some(asset_index.size),
         Some(&asset_index.sha1),
+        &app,
     )
     .await?;
 
@@ -1798,6 +1829,7 @@ async fn install_version(
         &jar,
         Some(client.size),
         Some(&client.sha1),
+        &app,
     )
     .await?;
     done += 1;
@@ -1821,6 +1853,7 @@ async fn install_version(
                 &destination,
                 Some(artifact.size),
                 Some(&artifact.sha1),
+                &app,
             )
             .await?;
             if maven_classifier(lib).is_some() {
@@ -1844,6 +1877,7 @@ async fn install_version(
                 &destination,
                 Some(native_download.size),
                 Some(&native_download.sha1),
+                &app,
             )
             .await?;
             extract_natives(&destination, &natives_dir)?;
@@ -1871,7 +1905,7 @@ async fn install_version(
                 "https://resources.download.minecraft.net/{}/{}",
                 prefix, hash
             );
-            let _ = download_file(&http, &url, &destination, Some(*size), Some(hash)).await;
+            let _ = download_file(&http, &url, &destination, Some(*size), Some(hash), &app).await;
         }
         done += 1;
         if index % 25 == 0 || index + 1 == asset_objects.len() {
