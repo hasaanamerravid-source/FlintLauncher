@@ -2661,6 +2661,15 @@ button.btn--primary,
   transition: none !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
 .installation-icon-button {
   width: 36px;
   height: 36px;

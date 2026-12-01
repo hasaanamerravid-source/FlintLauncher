@@ -717,7 +717,9 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
                 continue;
             }
             let raw = fs::read_to_string(&json_path).unwrap_or_default();
-            let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
+                continue;
+            };
             let type_field = v
                 .get("type")
                 .and_then(|x| x.as_str())
@@ -986,7 +988,7 @@ async fn launch_game(
     // Native jars stay on the classpath so LWJGL and Netty can extract their
     // own shared libraries, and they are also pre-extracted into the folders
     // named by the version's JVM arguments.
-    let mut classpath_entries: Vec<String> = vec![client_jar.to_string_lossy().to_string()];
+    let mut classpath_entries: Vec<String> = Vec::new();
     let mut native_jars: Vec<(PathBuf, &'static str)> = Vec::new();
     let mut missing_files: Vec<String> = Vec::new();
     for lib in &detail.libraries {
@@ -1018,6 +1020,9 @@ async fn launch_game(
             }
         }
     }
+
+    // Mojang puts the client jar last on the classpath.
+    classpath_entries.push(client_jar.to_string_lossy().to_string());
 
     if !missing_files.is_empty() {
         return Err(format!(
