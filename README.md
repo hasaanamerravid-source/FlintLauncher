@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="src/assets/logo.png" width="112" alt="FlintLauncher icon" />
-</p>
+
 
 <h1 align="center">FlintLauncher</h1>
 
