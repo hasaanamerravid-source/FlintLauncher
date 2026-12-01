@@ -1,0 +1,174 @@
+import { Show } from "solid-js";
+import {
+  closeInstallDialog,
+  installDialogOpen,
+  installDone,
+  installError,
+  installProgress,
+  installRunning,
+  installVersionId,
+  launchVersion,
+  startInstall,
+} from "../store";
+import Modal from "./Modal";
+import { Check, Download, Info } from "./Icons";
+import grassIcon from "../assets/images/icon-grass.png";
+
+function InstallDialog() {
+  const title = () => {
+    if (installDone()) return "Installation complete";
+    if (installRunning()) return `Installing Minecraft ${installVersionId()}`;
+    return `Install Minecraft ${installVersionId()}`;
+  };
+
+  const progressWidth = () => `${Math.max(0, Math.min(100, installProgress().percent))}%`;
+
+  function playNow() {
+    closeInstallDialog();
+    void launchVersion(installVersionId());
+  }
+
+  return (
+    <Show when={installDialogOpen()}>
+      <Modal
+        title={title()}
+        subtitle="Minecraft: Java Edition"
+        width="480px"
+        onClose={closeInstallDialog}
+      >
+        <Show
+          when={!installDone()}
+          fallback={
+            <div class="install-state">
+              <div class="install-success-icon">
+                <Check size={30} />
+              </div>
+              <h3 class="install-state-title">Minecraft {installVersionId()} is ready</h3>
+              <p class="install-state-text">
+                The game is installed in your launcher directory. You can start it now or close
+                this window and press PLAY later.
+              </p>
+              <div class="modal-actions">
+                <button type="button" class="btn btn--ghost" onClick={closeInstallDialog}>
+                  Done
+                </button>
+                <button type="button" class="btn btn--primary" onClick={playNow}>
+                  Play now
+                </button>
+              </div>
+            </div>
+          }
+        >
+          <Show
+            when={!installError()}
+            fallback={
+              <div class="install-state">
+                <div class="install-error-icon">
+                  <Info size={26} />
+                </div>
+                <h3 class="install-state-title">The installation didn’t finish</h3>
+                <p class="install-state-text install-state-text--error">{installError()}</p>
+                <p class="install-state-text">
+                  Check your internet connection and try again. Files that already downloaded will
+                  be reused.
+                </p>
+                <div class="modal-actions">
+                  <button type="button" class="btn btn--ghost" onClick={closeInstallDialog}>
+                    Close
+                  </button>
+                  <button type="button" class="btn btn--primary" onClick={() => void startInstall()}>
+                    Try again
+                  </button>
+                </div>
+              </div>
+            }
+          >
+            <Show
+              when={installRunning()}
+              fallback={
+                <div class="install-confirm">
+                  <div class="install-summary">
+                    <img class="install-summary-icon" src={grassIcon} alt="" />
+                    <div>
+                      <div class="install-summary-version">Minecraft {installVersionId()}</div>
+                      <div class="install-summary-kind">Java Edition · vanilla</div>
+                    </div>
+                  </div>
+
+                  <p class="install-state-text">
+                    This version isn’t installed yet. Installing downloads the game client,
+                    libraries, and assets from Mojang’s servers.
+                  </p>
+
+                  <ul class="install-list">
+                    <li>
+                      <Check size={14} /> Game client and libraries
+                    </li>
+                    <li>
+                      <Check size={14} /> Sounds, languages, and textures
+                    </li>
+                    <li>
+                      <Check size={14} /> Local metadata for offline launching
+                    </li>
+                  </ul>
+
+                  <div class="install-note">
+                    <Download size={16} />
+                    <span>
+                      Nothing is downloaded until you press <strong>Download &amp; install</strong>.
+                      This can be a few hundred megabytes.
+                    </span>
+                  </div>
+
+                  <div class="modal-actions">
+                    <button type="button" class="btn btn--ghost" onClick={closeInstallDialog}>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--primary"
+                      onClick={() => void startInstall()}
+                    >
+                      <Download size={16} />
+                      Download &amp; install
+                    </button>
+                  </div>
+                </div>
+              }
+            >
+              <div class="install-progress-view">
+                <div class="install-progress-head">
+                  <span class="install-progress-stage">
+                    {installProgress().message || "Preparing installation…"}
+                  </span>
+                  <span class="install-progress-percent">{installProgress().percent}%</span>
+                </div>
+                <div
+                  class="progress-track"
+                  classList={{ "progress-track--indeterminate": installProgress().total === 0 }}
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  aria-valuenow={installProgress().percent}
+                >
+                  <div class="progress-fill" style={{ width: progressWidth() }} />
+                </div>
+                <Show when={installProgress().total > 0}>
+                  <div class="install-progress-count">
+                    {installProgress().current} of {installProgress().total} files
+                  </div>
+                </Show>
+                <p class="install-state-text install-state-text--muted">
+                  Keep the launcher open while the download finishes. You can keep browsing — this
+                  window will update when it’s done.
+                </p>
+              </div>
+            </Show>
+          </Show>
+        </Show>
+      </Modal>
+    </Show>
+  );
+}
+
+export default InstallDialog;

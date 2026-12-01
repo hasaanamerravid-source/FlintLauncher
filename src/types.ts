@@ -41,7 +41,7 @@ export interface Download {
 }
 
 export interface VersionDownloads {
-  client: Download;
+  client?: Download;
   server?: Download;
 }
 
@@ -90,4 +90,19 @@ export interface LaunchResult {
   command?: string;
 }
 
-export type Tab = "news" | "installations";
+export interface InstallProgress {
+  stage: string;
+  message: string;
+  current: number;
+  total: number;
+  percent: number;
+}
+
+export type Tab =
+  | "play"
+  | "installations"
+  | "realms"
+  | "skins"
+  | "patch-notes"
+  | "settings"
+  | "whats-new";

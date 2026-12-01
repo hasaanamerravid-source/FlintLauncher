@@ -1,125 +1,190 @@
-import { For, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import {
+  gameDir,
+  installedVersions,
+  isInstalledCached,
+  KNOWN_VERSIONS,
+  launching,
+  launchVersion,
+  openGameDir,
+  openInstallDialog,
+  openVersionDir,
   selectedVersion,
-  setSelectedVersion,
-  setCurrentTab,
-  profiles,
-  launchGame,
-  profile,
-  offlineMode,
-  createOfflineProfile,
-  javaInstalled,
+  versionLabel,
 } from "../store";
-import type { Profile } from "../types";
-import PlayButton from "./PlayButton";
+import Modal from "./Modal";
+import { Folder, Plus } from "./Icons";
+import grassIcon from "../assets/images/icon-grass.png";
+
+function typeName(type: string) {
+  if (type === "snapshot") return "Snapshot";
+  if (type === "old_beta") return "Old beta";
+  if (type === "old_alpha") return "Old alpha";
+  return "Release";
+}
 
 function InstallationsTab() {
-  const handleNewInstallation = () => {
-    setCurrentTab("news");
-    // In a full app this opens the installation creator
-    setSelectedVersion(selectedVersion() || "latest-release");
-  };
+  const [pickerOpen, setPickerOpen] = createSignal(false);
+  const [customVersion, setCustomVersion] = createSignal("");
 
-  const handlePlay = async (prof: Profile) => {
-    await launchGame({
-      profile_id: prof.id,
-      version_id: prof.version,
-      game_dir: undefined,
-      max_memory: 2048,
-    });
-  };
-
-  const handleCreateOffline = async () => {
-    const p = await createOfflineProfile("Player", selectedVersion() || "latest-release");
-    if (!p) return;
-  };
+  function chooseVersion(versionId: string) {
+    setPickerOpen(false);
+    openInstallDialog(versionId);
+  }
 
   return (
-    <div class="space-y-6">
-      <div class="flex items-center justify-between">
+    <div class="page">
+      <div class="page-header">
         <div>
-          <h1 class="text-2xl font-bold text-white">Installations</h1>
-          <p class="text-xs text-[#7a7a7a] mt-1">
-            Manage your Minecraft installations and versions.
-          </p>
+          <div class="page-eyebrow">JAVA EDITION</div>
+          <h1 class="page-title">Installations</h1>
+          <p class="page-subtitle">Install, find, and launch your Minecraft versions.</p>
         </div>
-        <button
-          onClick={handleNewInstallation}
-          class="flex items-center gap-2 px-4 py-2 bg-[#383838] border border-[#505050] rounded text-sm text-[#b0b0b0] hover:text-white hover:border-[#7a7a7a] transition-colors"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+        <button type="button" class="btn btn--primary" onClick={() => setPickerOpen(true)}>
+          <Plus size={16} />
           New installation
         </button>
       </div>
 
-      <div class="bg-[#252525] border border-[#404040] rounded-xl overflow-hidden">
-        <div class="p-4 border-b border-[#404040] flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <div class="w-8 h-8 rounded bg-[#4caf50] flex items-center justify-center text-xs font-bold text-white">
-              V
+      <div class="installations-panel">
+        <Show
+          when={installedVersions().length > 0}
+          fallback={
+            <div class="empty-state">
+              <img class="empty-state-icon" src={grassIcon} alt="" />
+              <h2 class="empty-state-title">No installations yet</h2>
+              <p class="empty-state-text">
+                Minecraft isn’t installed in this launcher directory. Install a version to start
+                playing. Nothing downloads until you confirm it.
+              </p>
+              <button
+                type="button"
+                class="btn btn--primary"
+                onClick={() => openInstallDialog("26.3")}
+              >
+                Install Minecraft 26.3
+              </button>
             </div>
-            <div>
-              <div class="text-sm font-semibold text-white">Latest Release</div>
-              <div class="text-xs text-[#7a7a7a]">{selectedVersion() || "1.21"}</div>
-            </div>
+          }
+        >
+          <div class="installation-list-head">
+            <span>INSTALLATION</span>
+            <span class="installation-head-actions">ACTIONS</span>
           </div>
-          <PlayButton
-            onLaunch={async () => {
-              const prof = profile();
-              if (!prof && offlineMode()) {
-                const p = await createOfflineProfile("Player", selectedVersion() || "latest-release");
-                if (p) await handlePlay(p);
-              } else if (prof) {
-                await handlePlay(prof);
-              }
-            }}
-            disabled={!javaInstalled()}
-          />
-        </div>
-
-        <div class="p-4">
-          <Show when={profiles().length === 0}>
-            <div class="text-center py-8 text-[#7a7a7a] text-sm">
-              No installations yet. Create your first installation above.
-            </div>
-          </Show>
-          <For each={profiles()}>
-            {(prof) => (
-              <div class="flex items-center justify-between p-3 border-b border-[#383838] last:border-0 hover:bg-[#2a2a2a] cursor-default group">
-                <div class="flex items-center gap-3">
-                  <div class="w-10 h-10 rounded bg-[#404040] flex items-center justify-center text-lg">
-                    {prof.type === "offline" ? "👤" : "🎮"}
-                  </div>
-                  <div>
-                    <div class="text-sm font-medium text-white">{prof.name}</div>
-                    <div class="text-xs text-[#7a7a7a]">{prof.type} • {prof.version}</div>
+          <For each={installedVersions()}>
+            {(version) => (
+              <div class="installation-row">
+                <img class="installation-icon" src={grassIcon} alt="" />
+                <div class="installation-copy">
+                  <div class="installation-name">{versionLabel(version.id)}</div>
+                  <div class="installation-meta">
+                    Minecraft {version.id} · {typeName(version.type)}
                   </div>
                 </div>
-                <div class="flex items-center gap-2">
-                  <div class="text-xs text-[#7a7a7a] whitespace-nowrap">
-                    {prof.last_played || "Never played"}
-                  </div>
-                  <button
-                    onClick={() => handlePlay(prof)}
-                    class="px-3 py-1.5 text-xs font-semibold bg-[#4caf50] text-white rounded hover:bg-[#45a045] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    disabled={!javaInstalled()}
-                  >
-                    Play
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  class="icon-button installation-folder"
+                  title="Open version folder"
+                  onClick={() => openVersionDir(version.id)}
+                >
+                  <Folder size={17} />
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--play"
+                  disabled={launching() && selectedVersion() === version.id}
+                  onClick={() => launchVersion(version.id)}
+                >
+                  {launching() && selectedVersion() === version.id ? "…" : "PLAY"}
+                </button>
               </div>
             )}
           </For>
-        </div>
+        </Show>
       </div>
 
-      <Show when={offlineMode() && profiles().length === 0}>
-        <div class="bg-[#2d2d2d] border border-[#505050] rounded p-4 text-sm text-[#b0b0b0]">
-          You're in offline mode. Click <span class="text-[#4caf50] font-semibold underline cursor-pointer" onClick={handleCreateOffline}>Create offline profile</span> to play without an account.
-        </div>
+      <div class="page-footer-row">
+        <span>
+          Game directory: <code>{gameDir() || "not set"}</code>
+        </span>
+        <button type="button" class="link-button" onClick={openGameDir}>
+          Open folder
+        </button>
+      </div>
+
+      <Show when={pickerOpen()}>
+        <Modal
+          title="New installation"
+          subtitle="Choose a Minecraft version to install"
+          width="540px"
+          onClose={() => setPickerOpen(false)}
+        >
+          <div class="version-pick-list">
+            <For each={KNOWN_VERSIONS}>
+              {(known) => (
+                <div class="version-pick-row">
+                  <img class="version-pick-icon" src={grassIcon} alt="" />
+                  <div class="version-pick-copy">
+                    <div class="version-pick-label">{known.label}</div>
+                    <div class="version-pick-id">Minecraft {known.id}</div>
+                  </div>
+                  <Show
+                    when={isInstalledCached(known.id)}
+                    fallback={
+                      <button
+                        type="button"
+                        class="btn btn--small btn--primary"
+                        onClick={() => chooseVersion(known.id)}
+                      >
+                        Install
+                      </button>
+                    }
+                  >
+                    <span class="version-pick-installed">Installed</span>
+                  </Show>
+                </div>
+              )}
+            </For>
+          </div>
+
+          <div class="custom-version">
+            <label class="field-label" for="custom-version">
+              OTHER VERSION ID
+            </label>
+            <div class="custom-version-row">
+              <input
+                id="custom-version"
+                class="text-input"
+                placeholder="e.g. 26.2"
+                value={customVersion()}
+                spellcheck={false}
+                onInput={(event) => setCustomVersion(event.currentTarget.value)}
+              />
+              <button
+                type="button"
+                class="btn btn--small btn--ghost"
+                disabled={!customVersion().trim()}
+                onClick={() => chooseVersion(customVersion().trim())}
+              >
+                Continue
+              </button>
+            </div>
+            <p class="field-hint">
+              The version must be available in Mojang’s version manifest. Installation always asks
+              for confirmation first.
+            </p>
+          </div>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn--ghost" onClick={() => setPickerOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" class="btn btn--ghost" onClick={openGameDir}>
+              <Folder size={15} />
+              Open game folder
+            </button>
+          </div>
+        </Modal>
       </Show>
     </div>
   );

@@ -1,198 +1,228 @@
-# Minecraft Launcher (Java Edition) — 1:1 Clone with Offline Support
+# FlintLauncher
 
-A from-scratch, **1:1** recreation of the official **Minecraft Java Edition**
-launcher, built on modern tooling, **plus full offline support**. Asked to use
-SolidJS? Got it. No React anywhere.
+An unofficial, from-scratch **Minecraft: Java Edition** launcher with an
+official-style interface, local offline accounts, and downloads that only start
+when you ask for them.
 
-> "you know how minecraft official java edition launcher looks like make a 1 to
-> 1 copy of it from scratch using various modern tools and langs but add offline
-> support as well" — original ask. SolidJS requested. We honor it.
+Built with **Tauri 2** (Rust), **SolidJS**, **TypeScript**, and **Vite**. No
+React, no Microsoft sign-in, no background installs.
 
-## What it is
+> **Fan project.** Not affiliated with Mojang Studios or Microsoft. Minecraft is
+> a trademark of Mojang Synergies AB. Game art, icons, and fonts belong to their
+> respective owners; see [Assets and licenses](#assets-and-licenses).
 
-A desktop app built with **[Tauri 2](https://v2.tauri.app/)** (Rust backend +
-native webview shell) + **[SolidJS](https://www.solidjs.com/)** + **TypeScript**
-frontend + **Vite** + **Tailwind CSS v3**. Every screen, color, dark theme,
-layout, and interaction mirrors the official launcher, including the **News**
-home, **Installations** manager, version selector, big green **Play** button,
-**offline accounts**, an **Update** button, and settings affordances.
+## What it does
 
-## Offline accounts
+- **Official-style Java Edition page** — game sidebar, Java Edition hero art,
+  version selector, large green PLAY button, and five news cards.
+- **Offline accounts** — create, switch, and delete local profiles without a
+  Microsoft or Mojang account. The name is validated as 3–16 letters, numbers,
+  or underscores.
+- **Honest downloads** — startup only scans local files. The selected version
+  shows **INSTALL** when it is missing, and clicking it opens a confirmation
+  dialog. Nothing downloads until you press **Download & install**.
+- **Real launching** — builds the classpath and JVM/game arguments from the
+  installed version JSON and starts Java. PLAY is shown once the client jar,
+  version JSON, and asset index are present locally.
+- **Self-update** — checks the project's GitHub Releases when you press the
+  update button, verifies the signed bundle, installs it, and restarts.
+- **Cross-platform** — Windows, macOS, and Linux bundles are built in CI.
 
-Unlike the official launcher (which requires a Microsoft/Mojang account to play
-multiplayer-capable versions and a one-time online setup), this clone ships a
-first-class **offline accounts** system (`OfflineAccounts.tsx`):
+Only **Minecraft: Java Edition** is supported. The Bedrock, Dungeons, and
+Legends sidebar entries are visual only and show a notice when clicked.
 
-- **Add** an offline account by username (`+ Add`), **list** saved accounts,
-  **switch** active account, **delete** accounts. **No Microsoft/Mojang, no
-  internet.** (See `src/store.ts`: `addOfflineAccount`, `setActiveProfile`,
-  `deleteProfile`, `reloadProfiles`.)
-- `src/components/OfflineAccounts.tsx` renders in the sidebar.
+## Downloads and network use
 
-### Offline mode
+The launcher deliberately separates local work from network work:
 
-- **"Play offline"** button on the login screen — no account, no internet
-  required for *already-installed* versions.
-- **`create_offline_profile`** Rust command — mints a local profile with a
-  random UUID, stores it in `launcher_profiles.json` under your game directory,
-  and launches with `offline` auth + `user_type=mojang`, exactly like the
-  vanilla offline option.
-- **Cached versions stay playable.** `install_version` downloads once and skips
-  files already on disk; `launch_game` builds a classpath from local
-  `libraries/` + `versions/<id>/<id>.jar`. Re-launch works with the network
-  off.
-- **Local progress.** Worlds live in your game directory; nothing phones home
-  for offline profiles.
-
-## Architecture
-
-```
-src-tauri/                 # Rust backend (Tauri 2 commands)
-  src/lib.rs               #   fetch_versions, get_version_detail, install_version,
-                           #   launch_game, offline profiles, game-dir mgmt, java check
-  src/main.rs              #   entry point
-src/                       # SolidJS frontend
-  App.tsx                  #   1:1 dark launcher layout (header + sidebar + content)
-  store.ts                 #   reactive state + Tauri invoke wrappers
-  types.ts                 #   shared TS types mirroring the Rust structs
-  components/
-    MinecraftLogo.tsx      #   authentic grass-block logo
-    PlayButton.tsx         #   big green Play
-    VersionDropdown.tsx    #   version selector
-    NewsTab.tsx            #   News home + hero + Play + articles
-    InstallationsTab.tsx   #   manage installations + per-install Play
-    Sidebar.tsx            #   nav + profile
-    LoginPanel.tsx         #   login / offline panel
-  App.css                  #   Tailwind v3 + custom dark theme + scrollbars
-scripts/curl-install.js    # offline/sandbox npm replacement (curl + tar)
-tailwind.config.js         # Tailwind v3 + Minecraft palette
-postcss.config.js          # autoprefixer + tailwindcss
-index.html
-package.json
-```
-
-## Tauri commands (Rust ⇄ SolidJS)
-
-| Command | Purpose |
+| Action | Network access |
 | --- | --- |
-| `get_game_dir` / `set_game_dir` | resolve/override `.minecraft` directory |
-| `fetch_versions` | fetch `version_manifest.json` from Mojang, cache list |
-| `list_versions` | list cached versions (works offline) |
-| `get_version_detail` | fetch a specific `<id>.json` version spec |
-| `install_version` | **download** client jar + libraries + natives + asset index + all assets into `versions/`, `libraries/`, `assets/` (idempotent) |
-| `launch_game` | build classpath + JVM args + game args, emit a `java` command (offline-safe) |
-| `list_profiles` / `save_profiles` | read/write `launcher_profiles.json` |
-| `create_offline_profile` | mint a local **offline** profile (name + UUID, no token) |
-| `login_offline` | alias creating an offline profile named you choose |
-| `check_java_installed` | run `java -version` to verify a JDK/JRE exists |
+| Opening the launcher | None. Reads profiles, the game directory, Java version, and installed versions. |
+| Browsing tabs, accounts, settings | None. |
+| Pressing **Download & install** | Downloads the version manifest, client jar, libraries, natives, asset index, and assets from Mojang. |
+| Pressing **PLAY** | None. Launches from local files. |
+| Pressing **Check for updates** | Reads `latest.json` from GitHub Releases. |
+| News, Realms, and external links | Opens the page in your browser. |
 
-## Self-update (Update button)
+Downloads are resumable in the sense that files already on disk are skipped, so
+retrying after a failed install does not start over. An install can be several
+hundred megabytes.
 
-A header **Update** button (`src/components/UpdateButton.tsx`):
+## Offline accounts and limits
 
-- `checkForUpdates()` → `tauri-plugin-updater.check()`.
-- On availability, becomes **Install update** → `installUpdate()` →
-  `update.downloadAndInstall()` → **`restart_app`** (`app.restart()`).
-- **`tauri-plugin-updater` 2.3.0**, signed releases, `createUpdaterArtifacts`,
-  public key in `tauri.conf.json`, private key in CI secret
-  `TAURI_SIGNING_PRIVATE_KEY`, `latest.json` endpoint on GitHub Releases.
-- Offline-safe: silently no-ops if not in Tauri / no network / no release.
+Profiles are stored in `launcher_profiles.json` inside the game directory
+(`.minecraft` by default). Each profile gets a local UUID and the offline
+identity used by the game.
 
-### Launch model
+Because there is no Microsoft authentication:
 
-`launch_game` resolves the version JSON, filters libraries by `rules` +
-`natives` for the current OS, appends the client JAR, and substitutes the
-standard tokens (`${auth_player_name}`, `${game_directory}`, `${assets_root}`,
-`${auth_uuid}`, `${auth_access_token}`, `${version_type}`, `${resolution_*}`,
-…). Offline profiles use `offline` access token + `user_type=mojang`. The JVM
-is invoked with `-cp`, `-Djava.library.path`, `-Xmx`, and
-`-Dminecraft.launcher.*` flags.
+- Single-player works.
+- Servers running in **offline mode** can be joined.
+- Online-mode servers, Realms, player skins tied to a Microsoft account, and
+  other online services are unavailable. Use the official launcher for those.
 
 ## Requirements
 
-- **Rust 1.100+** (`cargo`) — have it? `cargo --version`
-- **Node 20+** + **npm** (or use the bundled `curl` installer)
-- **Java 27** (or any modern JDK/JRE to *run* Minecraft; the launcher itself
-  only needs it to spawn the game)
-- Tauri 2 system deps (on Linux: `webkit2gtk`, `libgtk-3`, `libsoup`, `rsvg2`)
+To run a prebuilt launcher:
 
-## Run / build
+- Windows 10/11, macOS 11+, or a Linux desktop with WebKitGTK 4.1.
+- **Java 21 or newer** on your `PATH`. Modern Minecraft (1.20.5+) requires it,
+  and the launcher parses `java -version` and rejects older runtimes.
+
+To build from source:
+
+- **Rust** stable (the crate uses edition 2024) with Cargo.
+- **Node.js 20+** and npm.
+- Tauri 2 system dependencies. On Debian/Ubuntu:
+
+  ```bash
+  sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+    libjavascriptcoregtk-4.1-dev librsvg2-dev libssl-dev \
+    libayatana-appindicator3-dev patchelf
+  ```
+
+## Run from source
 
 ```bash
-cd minecraft-launcher
+# Install frontend dependencies
+npm install
 
-# 1) install frontend deps
-npm install                 # normal path
+# If npm cannot reach the registry in a sandbox, use the bundled
+# curl-based installer instead (requires curl, tar, and gzip):
+npm run install:curl
 
-#    OR, if npm can't reach the registry in your sandbox:
-npm run install:curl        # pure-curl installer (curl + system tar), builds node_modules + .bin
+# Start the desktop app with hot reload
+npm run tauri dev
+```
 
-# 2) run the launcher in dev
-npm run tauri dev           # hot-reload SolidJS + Rust
+Build release bundles:
 
-# 3) produce a release bundle
+```bash
 npm run tauri build
 ```
 
-## CI — compile on GitHub
-
-`.github/workflows/minecraft-launcher-release.yml` uses
-`tauri-apps/tauri-action@v0`, matrix **Windows / Linux / macOS**, emits
-**`.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`, `.dmg`, `.app.tar.gz`, `.sig`,
-`latest.json`**, attaches a draft Release + artifacts, uses `npm install`
-(**`install:curl`** fallback), pinned Tauri versions in lockstep, updater
-secrets. Non-destructive: pushes/runs on a branch. Publish the draft to activate
-the Update button. Repo: `hasaanamerravid-source/FlintLauncher`, branch
-`minecraft-launcher-1to1-offline`.
-
-### Frontend only
+Frontend-only development:
 
 ```bash
-npm run build               # vite build -> dist/
-npm run dev                 # vite dev server on :1420
+npm run dev      # Vite dev server on http://127.0.0.1:1420
+npm run build    # production frontend in dist/
 ```
 
-### Rust backend only
+Backend checks:
 
 ```bash
 cd src-tauri
-cargo build --release --offline   # uses cached crates; works fully offline
+cargo check --offline
+cargo build --release --offline
 cargo test
 ```
 
-## Why `install:curl` exists
+## Configuration
 
-In locked-down sandboxes, Node's built-in `fetch` and `npm` sometimes can't
-reach `registry.npmjs.org`, even though `curl` can. `scripts/curl-install.js`
-reimplements a minimal npm: recursive dependency resolution (caret/tilde/
-exact/wildcard semver, `||` ranges, **prerelease fallback** like
-`gensync@1.0.0-beta.2`, scoped packages, `@types/*`, transitive + on-disk
-`dependencies`, **optional native bindings** such as
-`@rolldown/binding-linux-x64-gnu`, `lightningcss-linux-x64-gnu`,
-`@tauri-apps/cli-linux-x64-gnu`, `@rolldown/binding-wasm32-wasi`), tarball
-download via `curl`, extraction via system `tar`, `node_modules/.bin`
-symlinking, and **incremental re-runs**. It needs no Node networking — only
-`curl`, `tar`, and `gzip`.
+- **Game directory** — change it in Settings. The default is the standard
+  `.minecraft` folder for your platform. Set `MC_LAUNCHER_DIR` to override it
+  before launch.
+- **Memory** — choose 1–8 GB in Settings; 2 GB is enough for vanilla.
+- **Versions** — the selector offers the current release (`26.3`) and snapshot
+  (`26.4-pre-2`), plus versions already installed locally. Other version IDs can
+  be entered under **Installations → New installation**; the ID is resolved
+  against Mojang's manifest only when you confirm the install.
 
-```bash
-node scripts/curl-install.js      # or: npm run install:curl
+## Project layout
+
+```
+src-tauri/
+  src/lib.rs              Rust commands: local scans, profiles, install, launch
+  src/main.rs             Tauri entry point
+  tauri.conf.json         Window, bundle, and updater configuration
+src/
+  App.tsx                 Shell, routing, and local-only startup checks
+  App.css                 Official-style design system and layout
+  store.ts                Reactive state and Tauri command wrappers
+  types.ts                Shared TypeScript types
+  data/news.ts            Local news card content
+  components/
+    Sidebar.tsx           Game list, account bar, What's New, Settings
+    AccountMenu.tsx       Offline account CRUD + delete confirmation
+    JavaTabs.tsx          Java Edition section tabs
+    PlayTab.tsx           Hero, version selector, PLAY/INSTALL, news cards
+    VersionDropdown.tsx   Version picker with install status
+    PlayButton.tsx        PLAY / INSTALL / LAUNCHING button
+    InstallDialog.tsx     Explicit confirmation and progress UI
+    InstallationsTab.tsx  Installed versions and new-installation picker
+    Modal.tsx             Shared dialog
+    UpdateButton.tsx      Signed self-update flow
+    SettingsTab.tsx       Game directory, memory, Java, accounts, updates
+    RealmsTab.tsx         Realms information (official launcher only)
+    SkinsTab.tsx          Local profile and skin information
+    PatchNotesTab.tsx     Local release notes
+    WhatsNewTab.tsx       Launcher release notes
+  assets/images/          Hero, news art, game icons, Java Edition logo
+  assets/fonts/           Noto Sans and Press Start 2P
+scripts/curl-install.js   Minimal npm replacement for sandboxed builds
+.github/workflows/        Cross-platform release workflow
 ```
 
-## Verification (this checkout)
+## Tauri commands
 
-- `cargo build --offline --release` → **EXIT 0**
-- `node vite.js build` / `npm run build` → **17 modules transformed, dist/ produced, EXIT 0**
-- `node node_modules/@tauri-apps/cli/tauri.js --version` → **tauri-cli 2.13.0**
-- `node scripts/curl-install.js` → **135 packages, EXIT 0**
-- Frontend bundle: **JS 30.6 kB + CSS 12.9 kB**
+| Command | Purpose | Network |
+| --- | --- | --- |
+| `get_game_dir` / `set_game_dir` | Read or change the game directory. | No |
+| `list_versions` | Scan local `versions/` folders. | No |
+| `is_version_installed` | Check for the client jar, version JSON, and asset index. | No |
+| `get_version_detail` | Read an installed version JSON. | No |
+| `list_profiles` / `save_profiles` | Read/write offline profiles. | No |
+| `create_offline_profile` / `login_offline` | Create a local profile with a UUID. | No |
+| `launch_game` | Build arguments and spawn Java. | No |
+| `check_java_installed` | Require a Java 21+ runtime. | No |
+| `fetch_versions` | Fetch Mojang's version manifest. | Yes, explicit |
+| `install_version` | Download and install a version. | Yes, explicit |
+| `restart_app` | Restart after applying an update. | No |
 
-## Honest scope note
+`install_version` is the only command that downloads game files. The frontend
+calls it exclusively from the confirmation dialog.
 
-The launcher is complete and compiles; it speaks the real Mojang protocols
-(`version_manifest.json`, per-version JSON, library/asset layout, classpath
-rules). Actually *playing* requires a working JDK plus, for first-run, a network
-to download the version + assets; **offline re-play of an already-installed
-version requires neither**. Full Microsoft/Xbox-Live authenticated online
-multiplayer is scaffolded (`Profile.type = "microsoft"`, token field) but the
-OAuth browser dance is out of scope for this from-scratch shell; **offline play
-is fully implemented**, which is the added feature requested.
+## CI and releases
+
+`.github/workflows/minecraft-launcher-release.yml` builds on Windows, Linux, and
+macOS and uploads:
+
+- Windows: `.exe` (NSIS) and `.msi`
+- Linux: `.deb`, `.rpm`, and `.AppImage`
+- macOS: `.app` and `.dmg`
+- Updater artifacts (`.sig`) and `latest.json`
+
+The workflow runs on pushes to `main` and
+`minecraft-launcher-1to1-offline`, on `minecraft-launcher-v*` tags, and on
+manual dispatch. It creates a **draft** GitHub Release. A draft release does not
+serve `releases/latest/download/latest.json`, so publish the draft before
+expecting the in-app updater to find it.
+
+Updater signing uses the `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets. The matching public key
+is in `src-tauri/tauri.conf.json`.
+
+Repository: <https://github.com/hasaanamerravid-source/FlintLauncher>
+
+## Verification
+
+The current tree passes:
+
+```bash
+node node_modules/typescript/bin/tsc --noEmit
+node node_modules/vite/bin/vite.js build
+cd src-tauri && cargo check --offline
+```
+
+Game install and launch paths are implemented but cannot be exercised in CI
+without downloading a full Minecraft version and running a desktop session.
+
+## Assets and licenses
+
+- Source code: MIT (see `package.json`).
+- Minecraft art, the Java Edition logo, game icons, and Steve skin: property of
+  Mojang Studios/Microsoft. Included here for a non-commercial fan project;
+  remove or replace them if you redistribute this for other purposes.
+- Noto Sans and Press Start 2P: SIL Open Font License.
+- This project is not approved by or associated with Mojang Studios or
+  Microsoft.

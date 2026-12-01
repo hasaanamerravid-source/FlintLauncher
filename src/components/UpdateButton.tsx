@@ -1,62 +1,80 @@
 import { createSignal, Show } from "solid-js";
 import { checkForUpdates, installUpdate } from "../store";
+import { Download, Refresh } from "./Icons";
+
+type UpdateStatus = "idle" | "checking" | "available" | "latest" | "updating" | "unsupported";
+
+function isDesktop() {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
 
 function UpdateButton() {
-  const [status, setStatus] = createSignal<"idle" | "checking" | "available" | "up-to-date" | "updating">("idle");
+  const [status, setStatus] = createSignal<UpdateStatus>("idle");
   const [version, setVersion] = createSignal<string | null>(null);
 
   async function check() {
+    if (!isDesktop()) {
+      setStatus("unsupported");
+      return;
+    }
     setStatus("checking");
-    const res = await checkForUpdates();
-    if (res.available) {
-      setVersion(res.version || null);
+    const result = await checkForUpdates();
+    if (result.available) {
+      setVersion(result.version ?? null);
       setStatus("available");
     } else {
-      setStatus("up-to-date");
+      setVersion(null);
+      setStatus("latest");
     }
   }
 
-  async function install() {
+  async function apply() {
     setStatus("updating");
     await installUpdate();
-    // if it returns, we're still here (e.g., no-op); reset
     setStatus("idle");
   }
 
+  const label = () => {
+    switch (status()) {
+      case "checking":
+        return "Checking for updates…";
+      case "available":
+        return `Install update ${version() ?? ""}`.trim();
+      case "latest":
+        return "You’re up to date";
+      case "updating":
+        return "Installing update…";
+      case "unsupported":
+        return "Updates are available in the desktop app";
+      default:
+        return "Check for updates";
+    }
+  };
+
   return (
-    <div class="relative">
+    <div class="update-control">
       <button
-        onClick={() => {
-          if (status() === "available") install();
-          else check();
-        }}
-        class={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
-          status() === "available"
-            ? "bg-[#4caf50] text-white hover:bg-[#45a045]"
-            : "text-[#b0b0b0] hover:text-white border border-[#505050] hover:border-[#7a7a7a]"
-        }`}
-        disabled={status() === "checking" || status() === "updating"}
-        title="Check for app updates"
+        type="button"
+        class="btn btn--ghost update-button"
+        classList={{ "update-button--available": status() === "available" }}
+        disabled={status() === "checking" || status() === "updating" || status() === "unsupported"}
+        onClick={() => (status() === "available" ? void apply() : void check())}
       >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" />
-        </svg>
-
-        <Show when={status() === "idle"}>Update</Show>
-        <Show when={status() === "checking"}>Checking…</Show>
-        <Show when={status() === "up-to-date"}>Up to date</Show>
-        <Show when={status() === "available"}>Install {version() || "update"}</Show>
-        <Show when={status() === "updating"}>Updating…</Show>
-      </button>
-
-      <Show when={status() === "up-to-date"}>
-        <button
-          onClick={() => setStatus("idle")}
-          class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#404040] text-[#7a7a7a] text-[8px] leading-none"
-          title="Dismiss"
+        <Show
+          when={status() === "available" || status() === "updating"}
+          fallback={
+            <Refresh
+              size={15}
+              class={status() === "checking" ? "spin" : undefined}
+            />
+          }
         >
-          ×
-        </button>
+          <Download size={15} />
+        </Show>
+        <span>{label()}</span>
+      </button>
+      <Show when={status() === "available"}>
+        <span class="update-note">A newer launcher build is ready to install.</span>
       </Show>
     </div>
   );

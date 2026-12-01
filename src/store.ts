@@ -1,34 +1,268 @@
 import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Profile,
-  VersionDetail,
-  LaunchRequest,
   LaunchResult,
   VersionManifest,
   McVersion,
+  InstallProgress,
   Tab,
 } from "./types";
+
+export const APP_VERSION = "1.0.1";
+export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
+export const WEBSITE_URL = "https://www.minecraft.net/en-us";
+
+export interface KnownVersion {
+  id: string;
+  label: string;
+  type: "release" | "snapshot";
+}
+
+// No network request is made for this list. It is the version the launcher
+// offers by default; installing it always requires an explicit confirmation.
+export const KNOWN_VERSIONS: KnownVersion[] = [
+  { id: "26.3", label: "Latest release", type: "release" },
+  { id: "26.4-pre-2", label: "Latest snapshot", type: "snapshot" },
+];
+
+export interface VersionOption {
+  id: string;
+  label: string;
+  type: string;
+  installed: boolean;
+}
+
+export type ToastKind = "info" | "success" | "error";
+
+export interface ToastMessage {
+  id: number;
+  message: string;
+  kind: ToastKind;
+}
+
+// ---------------------------------------------------------------------------
+// Core state
+// ---------------------------------------------------------------------------
 
 export const [isAuthenticated, setIsAuthenticated] = createSignal(false);
 export const [profile, setProfile] = createSignal<Profile | null>(null);
 export const [profiles, setProfiles] = createSignal<Profile[]>([]);
-export const [versions, setVersions] = createSignal<McVersion[]>([]);
-export const [selectedVersion, setSelectedVersion] = createSignal<string>("");
-export const [currentTab, setCurrentTab] = createSignal<Tab>("news");
-export const [isLoading, setIsLoading] = createSignal(false);
+export const [installedVersions, setInstalledVersions] = createSignal<McVersion[]>([]);
+export const [selectedVersion, setSelectedVersion] = createSignal<string>("26.3");
+export const [selectedInstalled, setSelectedInstalled] = createSignal(false);
+export const [checkingInstall, setCheckingInstall] = createSignal(false);
+export const [currentTab, setCurrentTab] = createSignal<Tab>("play");
+export const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
+export const [launching, setLaunching] = createSignal(false);
 export const [error, setError] = createSignal<string | null>(null);
 export const [gameDir, setGameDir] = createSignal<string>("");
 export const [javaInstalled, setJavaInstalled] = createSignal(false);
 export const [offlineMode, setOfflineMode] = createSignal(false);
+export const [toast, setToast] = createSignal<ToastMessage | null>(null);
+
+function loadMemory(): number {
+  try {
+    const raw = Number(globalThis.localStorage?.getItem("flint.memory"));
+    if (Number.isFinite(raw) && raw >= 1024 && raw <= 16384) return raw;
+  } catch {
+    /* localStorage can be unavailable */
+  }
+  return 2048;
+}
+
+export const [memoryMb, setMemoryMbSignal] = createSignal(loadMemory());
+
+export function setMemoryMb(value: number) {
+  const clamped = Math.min(16384, Math.max(1024, Math.round(value / 512) * 512));
+  setMemoryMbSignal(clamped);
+  try {
+    globalThis.localStorage?.setItem("flint.memory", String(clamped));
+  } catch {
+    /* ignore */
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Toast + errors
+// ---------------------------------------------------------------------------
+
+let toastSeq = 0;
+
+export function showToast(message: string, kind: ToastKind = "info") {
+  const id = ++toastSeq;
+  setToast({ id, message, kind });
+  globalThis.setTimeout(() => {
+    if (toast()?.id === id) setToast(null);
+  }, 4200);
+}
+
+export function clearError() {
+  setError(null);
+}
+
+// ---------------------------------------------------------------------------
+// Install dialog state
+// ---------------------------------------------------------------------------
+
+const emptyProgress = (): InstallProgress => ({
+  stage: "",
+  message: "",
+  current: 0,
+  total: 0,
+  percent: 0,
+});
+
+export const [installDialogOpen, setInstallDialogOpen] = createSignal(false);
+export const [installVersionId, setInstallVersionId] = createSignal("");
+export const [installRunning, setInstallRunning] = createSignal(false);
+export const [installDone, setInstallDone] = createSignal(false);
+export const [installError, setInstallError] = createSignal<string | null>(null);
+export const [installProgress, setInstallProgress] = createSignal<InstallProgress>(emptyProgress());
+
+export function openInstallDialog(versionId?: string) {
+  if (installRunning()) {
+    showToast("An installation is already running.", "info");
+    return;
+  }
+  setInstallVersionId(versionId || selectedVersion());
+  setInstallDialogOpen(true);
+  setInstallDone(false);
+  setInstallError(null);
+  setInstallProgress(emptyProgress());
+}
+
+export function closeInstallDialog() {
+  if (installRunning()) {
+    showToast("Keep the launcher open until the download finishes.", "info");
+    return;
+  }
+  setInstallDialogOpen(false);
+}
+
+// Downloads only ever start from this explicit action.
+export async function startInstall() {
+  const versionId = installVersionId();
+  if (!versionId || installRunning()) return;
+
+  setInstallRunning(true);
+  setInstallDone(false);
+  setInstallError(null);
+  setInstallProgress({
+    stage: "preparing",
+    message: "Preparing download…",
+    current: 0,
+    total: 0,
+    percent: 0,
+  });
+
+  let unlisten: UnlistenFn | undefined;
+  try {
+    unlisten = await listen<InstallProgress>("install-progress", (event) => {
+      setInstallProgress(event.payload);
+    });
+    await invoke<string>("install_version", { version_id: versionId });
+    setSelectedVersion(versionId);
+    setInstallDone(true);
+    await refreshInstalledVersions();
+    await refreshSelectedInstalled();
+    showToast(`Minecraft ${versionId} is installed.`, "success");
+  } catch (e) {
+    const message = String(e);
+    setInstallError(message);
+    setError(message);
+  } finally {
+    setInstallRunning(false);
+    unlisten?.();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Versions (local only)
+// ---------------------------------------------------------------------------
+
+export function isInstalledCached(versionId: string): boolean {
+  return installedVersions().some((v) => v.id === versionId);
+}
+
+export function versionOptions(): VersionOption[] {
+  const out: VersionOption[] = [];
+  const seen = new Set<string>();
+  for (const known of KNOWN_VERSIONS) {
+    out.push({ ...known, installed: isInstalledCached(known.id) });
+    seen.add(known.id);
+  }
+  for (const v of installedVersions()) {
+    if (seen.has(v.id)) continue;
+    out.push({
+      id: v.id,
+      label: v.type === "snapshot" ? "Snapshot" : v.type === "release" ? "Release" : "Installed",
+      type: v.type,
+      installed: true,
+    });
+  }
+  return out;
+}
+
+export function versionLabel(versionId: string): string {
+  const known = KNOWN_VERSIONS.find((v) => v.id === versionId);
+  if (known) return known.label;
+  const installed = installedVersions().find((v) => v.id === versionId);
+  if (installed?.type === "snapshot") return "Snapshot";
+  if (installed?.type === "release") return "Release";
+  return "Custom version";
+}
+
+async function detectInstalled(versionId: string): Promise<boolean> {
+  try {
+    return await invoke<boolean>("is_version_installed", { version_id: versionId });
+  } catch {
+    return isInstalledCached(versionId);
+  }
+}
+
+export async function refreshSelectedInstalled() {
+  setCheckingInstall(true);
+  try {
+    setSelectedInstalled(await detectInstalled(selectedVersion()));
+  } finally {
+    setCheckingInstall(false);
+  }
+}
+
+// Scans the local versions folder. It never contacts the network.
+export async function refreshInstalledVersions() {
+  try {
+    const versions = await invoke<McVersion[]>("list_versions");
+    setInstalledVersions(versions);
+  } catch {
+    setInstalledVersions([]);
+  }
+  await refreshSelectedInstalled();
+}
+
+export async function selectVersion(versionId: string) {
+  setSelectedVersion(versionId);
+  setCheckingInstall(true);
+  try {
+    setSelectedInstalled(await detectInstalled(versionId));
+  } finally {
+    setCheckingInstall(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Game directory / Java
+// ---------------------------------------------------------------------------
 
 export async function fetchGameDir() {
   try {
     const dir = await invoke<string>("get_game_dir");
     setGameDir(dir);
     return dir;
-  } catch (e) {
-    setError(String(e));
+  } catch {
     return "";
   }
 }
@@ -37,72 +271,10 @@ export async function setGameDirectory(dir: string) {
   try {
     await invoke("set_game_dir", { dir });
     setGameDir(dir);
+    await refreshInstalledVersions();
+    showToast("Game directory updated.", "success");
   } catch (e) {
     setError(String(e));
-  }
-}
-
-export async function fetchVersions() {
-  setIsLoading(true);
-  try {
-    const manifest = await invoke<VersionManifest>("fetch_versions");
-    setVersions(manifest.versions);
-    setSelectedVersion(manifest.latest.release);
-    return manifest;
-  } catch (e) {
-    setError(String(e));
-    return null;
-  } finally {
-    setIsLoading(false);
-  }
-}
-
-export async function listVersions() {
-  try {
-    const vs = await invoke<McVersion[]>("list_versions");
-    setVersions(vs);
-    return vs;
-  } catch (e) {
-    setError(String(e));
-    return [];
-  }
-}
-
-export async function getVersionDetail(versionId: string) {
-  try {
-    const detail = await invoke<VersionDetail>("get_version_detail", {
-      version_id: versionId,
-    });
-    return detail;
-  } catch (e) {
-    setError(String(e));
-    return null;
-  }
-}
-
-export async function fetchProfiles() {
-  try {
-    const ps = await invoke<Profile[]>("list_profiles");
-    setProfiles(ps);
-    const def = ps.find((p) => p.default);
-    if (def) setProfile(def);
-    return ps;
-  } catch (e) {
-    setError(String(e));
-    return [];
-  }
-}
-
-export async function createOfflineProfile(name: string, version: string) {
-  try {
-    const p = await invoke<Profile>("create_offline_profile", { name, version });
-    setProfile(p);
-    const ps = await invoke<Profile[]>("list_profiles");
-    setProfiles(ps);
-    return p;
-  } catch (e) {
-    setError(String(e));
-    return null;
   }
 }
 
@@ -111,61 +283,57 @@ export async function checkJava() {
     const installed = await invoke<boolean>("check_java_installed");
     setJavaInstalled(installed);
     return installed;
-  } catch (e) {
+  } catch {
     setJavaInstalled(false);
     return false;
   }
 }
 
-export async function installVersion(versionId: string): Promise<string | null> {
-  try {
-    return await invoke<string>("install_version", { version_id: versionId });
-  } catch (e) {
-    // non-fatal: version may already be cached / offline
-    console.warn("install_version failed (continuing):", String(e));
-    return null;
-  }
-}
+// ---------------------------------------------------------------------------
+// Offline accounts
+// ---------------------------------------------------------------------------
 
 export async function reloadProfiles() {
   try {
     const ps = await invoke<Profile[]>("list_profiles");
     setProfiles(ps);
+    const active = ps.find((p) => p.default) || ps[0] || null;
+    setProfile(active);
+    setOfflineMode(Boolean(active));
+    setIsAuthenticated(Boolean(active));
     return ps;
-  } catch (e) {
-    setError(String(e));
+  } catch {
+    setProfiles([]);
+    setProfile(null);
     return [];
   }
 }
 
-// Create a local offline account (no internet, no Microsoft/Mojang).
-// Mints a random UUID, persists to launcher_profiles.json, makes it active.
 export async function addOfflineAccount(name: string) {
   const trimmed = name.trim();
   if (!trimmed) return null;
   try {
-    const p = await invoke<Profile>("create_offline_profile", {
+    const created = await invoke<Profile>("create_offline_profile", {
       name: trimmed,
-      version: selectedVersion() || "latest-release",
+      version: selectedVersion() || "26.3",
     });
     const ps = await reloadProfiles();
-    setProfile(ps.find((x) => x.id === p.id) || p);
-    setOfflineMode(true);
-    setIsAuthenticated(true);
-    return p;
+    setProfile(ps.find((p) => p.id === created.id) || created);
+    showToast(`Added offline account “${trimmed}”.`, "success");
+    return created;
   } catch (e) {
     setError(String(e));
     return null;
   }
 }
 
-// Switch which offline account is active; persists `default` flag.
 export async function setActiveProfile(id: string) {
   try {
     const ps = profiles().map((p) => ({ ...p, default: p.id === id }));
     await invoke("save_profiles", { profiles: ps });
     setProfiles(ps);
-    setProfile(ps.find((p) => p.id === id) || null);
+    const active = ps.find((p) => p.id === id) || null;
+    setProfile(active);
     setOfflineMode(true);
     setIsAuthenticated(true);
   } catch (e) {
@@ -173,45 +341,144 @@ export async function setActiveProfile(id: string) {
   }
 }
 
-// Delete an offline account; persists removal.
 export async function deleteProfile(id: string) {
   try {
-    const current = profiles();
-    const next = current.filter((p) => p.id !== id);
-    // if removing the active/default, mark another as default
-    const hadDefault = current.some((p) => p.id === id && p.default);
-    const normalized = next.map((p, i) => ({
-      ...p,
-      default: hadDefault ? i === 0 : p.default,
-    }));
-    await invoke("save_profiles", { profiles: normalized });
-    setProfiles(normalized);
-    if (profile()?.id === id) {
-      setProfile(normalized.find((p) => p.default) || normalized[0] || null);
-      if (normalized.length === 0) {
-        setOfflineMode(false);
-        setIsAuthenticated(false);
-      }
+    let next = profiles().filter((p) => p.id !== id);
+    if (next.length > 0 && !next.some((p) => p.default)) {
+      next = next.map((p, index) => ({ ...p, default: index === 0 }));
     }
+    await invoke("save_profiles", { profiles: next });
+    await reloadProfiles();
+    showToast("Offline account removed.", "success");
   } catch (e) {
     setError(String(e));
   }
 }
 
-// Self-update: check the configured updater endpoint (GitHub releases `latest.json`).
-export async function checkForUpdates(): Promise<{ available: boolean; version?: string; notes?: string }> {
+async function ensureProfile(): Promise<Profile | null> {
+  if (profile()) return profile();
+  if (profiles().length > 0) {
+    const fallback = profiles()[0];
+    await setActiveProfile(fallback.id);
+    return fallback;
+  }
+  return addOfflineAccount("Player");
+}
+
+// ---------------------------------------------------------------------------
+// Launching
+// ---------------------------------------------------------------------------
+
+export async function playSelected() {
+  await launchVersion(selectedVersion());
+}
+
+export async function launchVersion(versionId: string) {
+  if (launching()) return;
+  setSelectedVersion(versionId);
+
+  const installed = await detectInstalled(versionId);
+  setSelectedInstalled(installed);
+  if (!installed) {
+    openInstallDialog(versionId);
+    return;
+  }
+
+  const active = await ensureProfile();
+  if (!active) {
+    setError("Could not create an offline profile. Check the game directory permissions.");
+    return;
+  }
+
+  const hasJava = await checkJava();
+  if (!hasJava) {
+    setError(
+      "Java 21 or newer was not found. Install Java and make sure `java` is available on your PATH, then try again.",
+    );
+    showToast("Java is required to launch Minecraft.", "error");
+    return;
+  }
+
+  setLaunching(true);
+  try {
+    const result = await invoke<LaunchResult>("launch_game", {
+      request: {
+        profile_id: active.id,
+        version_id: versionId,
+        game_dir: gameDir() || undefined,
+        max_memory: memoryMb(),
+      },
+    });
+    if (result.success) {
+      showToast(result.message || "Minecraft is starting…", "success");
+    } else {
+      setError(result.message || "Minecraft could not be started.");
+    }
+  } catch (e) {
+    setError(String(e));
+  } finally {
+    setLaunching(false);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Files + links
+// ---------------------------------------------------------------------------
+
+export async function openGameDir() {
+  const dir = gameDir();
+  if (!dir) {
+    showToast("Game directory is not available.", "error");
+    return;
+  }
+  try {
+    await openPath(dir);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function openVersionDir(versionId: string) {
+  const dir = gameDir();
+  if (!dir) {
+    showToast("Game directory is not available.", "error");
+    return;
+  }
+  const joined = `${dir.replace(/[\\/]+$/, "")}/versions/${versionId}`;
+  try {
+    await openPath(joined);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function openExternal(url: string) {
+  try {
+    await openUrl(url);
+  } catch {
+    globalThis.open?.(url, "_blank");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Self-update
+// ---------------------------------------------------------------------------
+
+export async function checkForUpdates(): Promise<{
+  available: boolean;
+  version?: string;
+  notes?: string;
+}> {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
     if (!update) return { available: false };
     return { available: true, version: update.version, notes: update.body };
-  } catch (e) {
-    // not running inside Tauri / no network / no release -> no update
+  } catch {
     return { available: false };
   }
 }
 
-// Download + install the latest version, then restart.
 export async function installUpdate(): Promise<void> {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
@@ -224,17 +491,13 @@ export async function installUpdate(): Promise<void> {
   }
 }
 
-export async function launchGame(req: LaunchRequest): Promise<LaunchResult> {
-  setIsLoading(true);
+// Kept for callers that only need a manifest; the launcher never calls this
+// on startup. Installing uses the explicit install_version command.
+export async function fetchVersionManifest() {
   try {
-    // Ensure the version + libraries + assets are present (best-effort).
-    await installVersion(req.version_id).catch(() => null);
-    const result = await invoke<LaunchResult>("launch_game", { request: req });
-    return result;
+    return await invoke<VersionManifest>("fetch_versions");
   } catch (e) {
     setError(String(e));
-    return { success: false, message: String(e) };
-  } finally {
-    setIsLoading(false);
+    return null;
   }
 }
