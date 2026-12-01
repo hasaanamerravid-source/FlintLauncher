@@ -1,5 +1,4 @@
 node_modules
-distnode_modules
 dist
 target
 *.log

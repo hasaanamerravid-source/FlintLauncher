@@ -1,58 +1,130 @@
-import { currentTab, setCurrentTab } from "../store";
-import OfflineAccounts from "./OfflineAccounts";
+import { For, Show } from "solid-js";
+import {
+  APP_VERSION,
+  accountMenuOpen,
+  currentTab,
+  profile,
+  setAccountMenuOpen,
+  setCurrentTab,
+  showToast,
+} from "../store";
+import AccountMenu from "./AccountMenu";
+import { ChevronDown, NewsIcon, Sliders, User } from "./Icons";
+import steve from "../assets/images/steve.png";
+import grassIcon from "../assets/images/icon-grass.png";
+import bedrockIcon from "../assets/images/icon-bedrock.png";
+import dungeons2Icon from "../assets/images/icon-dungeons2.png";
+import dungeonsIcon from "../assets/images/icon-dungeons.png";
+import legendsIcon from "../assets/images/icon-legends.png";
 
-function NavItem({ label, active, onClick, icon }: { label: string; active: boolean; onClick: () => void; icon: string }) {
-  return (
-    <button
-      onClick={onClick}
-      class={`flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors ${
-        active
-          ? "bg-[#383838] text-white border-r-2 border-[#4caf50]"
-          : "text-[#b0b0b0] hover:text-white hover:bg-[#2a2a2a]"
-      }`}
-    >
-      <span class="w-5 text-center">{icon}</span>
-      <span>{label}</span>
-    </button>
-  );
+interface GameEntry {
+  id: string;
+  lines: string[];
+  icon: string;
+  pixelIcon?: boolean;
 }
 
-function Sidebar() {
-  return (
-    <aside class="w-80 bg-[#252525] border-r border-[#404040] flex flex-col shrink-0">
-      {/* Logo / brand at top */}
-      <div class="h-16 flex items-center justify-center border-b border-[#404040]">
-        <div class="flex items-center gap-2">
-          <svg width="24" height="24" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect x="6" y="6" width="46" height="46" rx="6" fill="#3a3a3a" stroke="#2a2a2a" stroke-width="2" />
-            <path d="M 6 52 L 52 52 L 52 26 L 26 26 Z" fill="#2d5a27" />
-            <path d="M 26 26 L 52 26 L 78 52 L 52 52 Z" fill="#4a8a3a" />
-            <path d="M 6 52 L 52 52 L 52 98 L 6 98 Z" fill="#7a5a3a" />
-          </svg>
-          <span class="text-sm font-bold text-white">Minecraft</span>
-        </div>
-      </div>
+const GAMES: GameEntry[] = [
+  { id: "home", lines: ["HOME"], icon: steve },
+  { id: "java", lines: ["MINECRAFT:", "JAVA EDITION"], icon: grassIcon, pixelIcon: true },
+  { id: "bedrock", lines: ["MINECRAFT:", "BEDROCK EDITION"], icon: bedrockIcon, pixelIcon: true },
+  { id: "dungeons2", lines: ["MINECRAFT:", "DUNGEONS II"], icon: dungeons2Icon },
+  { id: "dungeons", lines: ["MINECRAFT", "DUNGEONS"], icon: dungeonsIcon },
+  { id: "legends", lines: ["MINECRAFT", "LEGENDS"], icon: legendsIcon },
+];
 
-      <nav class="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-        <NavItem
-          label="News"
-          active={currentTab() === "news"}
-          onClick={() => setCurrentTab("news")}
-          icon="📰"
-        />
-        <NavItem
-          label="Installations"
-          active={currentTab() === "installations"}
-          onClick={() => setCurrentTab("installations")}
-          icon="🛠️"
-        />
+function Sidebar() {
+  function chooseGame(game: GameEntry) {
+    if (game.id === "home" || game.id === "java") {
+      setCurrentTab("play");
+      return;
+    }
+    showToast("This launcher supports Minecraft: Java Edition only.", "info");
+  }
+
+  return (
+    <aside class="sidebar">
+      <button
+        type="button"
+        class="account-button"
+        classList={{ "account-button--open": accountMenuOpen() }}
+        onClick={() => setAccountMenuOpen(!accountMenuOpen())}
+        aria-haspopup="dialog"
+        aria-expanded={accountMenuOpen()}
+      >
+        <Show
+          when={profile()}
+          fallback={
+            <span class="account-avatar account-avatar--empty">
+              <User size={17} />
+            </span>
+          }
+        >
+          {(active) => (
+            <img
+              class="account-avatar"
+              src={active().avatar || steve}
+              alt=""
+              style={active().avatar ? undefined : { "image-rendering": "pixelated" }}
+            />
+          )}
+        </Show>
+        <span class="account-copy">
+          <span class="account-name">{profile()?.name ?? "Add account"}</span>
+          <span class="account-kind">{profile() ? "Offline account" : "Play without signing in"}</span>
+        </span>
+        <ChevronDown size={16} class="account-chevron" />
+      </button>
+
+      <nav class="game-nav" aria-label="Games">
+        <For each={GAMES}>
+          {(game) => (
+            <button
+              type="button"
+              class="game-item"
+              classList={{ "game-item--active": game.id === "java" }}
+              onClick={() => chooseGame(game)}
+            >
+              <img
+                class="game-icon"
+                classList={{ "game-icon--pixel": game.pixelIcon }}
+                src={game.icon}
+                alt=""
+              />
+              <span class="game-label">
+                <For each={game.lines}>{(line) => <span>{line}</span>}</For>
+              </span>
+            </button>
+          )}
+        </For>
       </nav>
 
-      <OfflineAccounts />
+      <div class="sidebar-spacer" />
 
-      <div class="p-3 border-t border-[#404040] text-xs text-[#7a7a7a] leading-relaxed">
-        Play Minecraft Java Edition offline. Accounts, progress and skins are stored locally on your machine.
+      <div class="sidebar-tools">
+        <button
+          type="button"
+          class="sidebar-tool"
+          classList={{ "sidebar-tool--active": currentTab() === "whats-new" }}
+          onClick={() => setCurrentTab("whats-new")}
+        >
+          <NewsIcon size={19} />
+          <span>WHAT'S NEW</span>
+        </button>
+        <button
+          type="button"
+          class="sidebar-tool"
+          classList={{ "sidebar-tool--active": currentTab() === "settings" }}
+          onClick={() => setCurrentTab("settings")}
+        >
+          <Sliders size={19} />
+          <span>SETTINGS</span>
+        </button>
       </div>
+
+      <div class="sidebar-version">v{APP_VERSION} · offline</div>
+
+      <AccountMenu open={accountMenuOpen()} onClose={() => setAccountMenuOpen(false)} />
     </aside>
   );
 }

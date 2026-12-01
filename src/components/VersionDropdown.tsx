@@ -1,66 +1,103 @@
-import { createSignal, Show, For } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
-import { selectedVersion, setSelectedVersion } from "../store";
-import type { McVersion } from "../types";
+import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import {
+  checkingInstall,
+  selectedVersion,
+  selectVersion,
+  setCurrentTab,
+  versionLabel,
+  versionOptions,
+} from "../store";
+import grassIcon from "../assets/images/icon-grass.png";
+import { ArrowRight, Check, ChevronDown, ChevronUp } from "./Icons";
 
 function VersionDropdown() {
   const [open, setOpen] = createSignal(false);
-  const [list, setList] = createSignal<McVersion[]>([]);
+  let root: HTMLDivElement | undefined;
 
-  async function load() {
-    try {
-      const vs = await invoke<McVersion[]>("list_versions");
-      setList(vs);
-      if (vs.length > 0 && !selectedVersion()) {
-        setSelectedVersion(vs[0].id);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  }
+  onMount(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (root && !root.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    onCleanup(() => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    });
+  });
 
-  // load on mount
-  if (list().length === 0) {
-    load();
+  async function choose(id: string) {
+    setOpen(false);
+    await selectVersion(id);
   }
 
   return (
-    <div
-      class="relative inline-block"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
+    <div class="version-dropdown" ref={root}>
       <button
-        onClick={() => setOpen(!open())}
-        class="flex items-center gap-2 px-3 py-2 bg-[#383838] border border-[#505050] rounded text-sm text-[#b0b0b0] hover:text-white hover:border-[#7a7a7a] transition-colors focus:outline-none"
+        type="button"
+        class="version-select"
+        classList={{ "version-select--open": open(), "version-select--checking": checkingInstall() }}
+        onClick={() => setOpen((value) => !value)}
+        aria-haspopup="listbox"
+        aria-expanded={open()}
       >
-        <span>{selectedVersion() || "—"}</span>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="6 9 12 15 18 9" />
-        </svg>
+        <img class="version-icon" src={grassIcon} alt="" />
+        <span class="version-text">
+          <span class="version-label">{versionLabel(selectedVersion())}</span>
+          <span class="version-id">{selectedVersion()}</span>
+        </span>
+        <span class="version-chevron">
+          <Show when={open()} fallback={<ChevronDown size={18} />}>
+            <ChevronUp size={18} />
+          </Show>
+        </span>
       </button>
 
       <Show when={open()}>
-        <div class="absolute top-full left-0 mt-1 w-40 bg-[#2d2d2d] border border-[#505050] rounded shadow-xl z-50 max-h-64 overflow-y-auto">
-          <div class="px-2 py-1 text-xs font-bold text-[#7a7a7a] uppercase tracking-wider">Versions</div>
-          <For each={list()}>
-            {(v) => (
-              <button
-                onClick={() => {
-                  setSelectedVersion(v.id);
-                  setOpen(false);
-                }}
-                class={`w-full flex items-center justify-between px-3 py-2 text-sm transition-colors ${
-                  v.id === selectedVersion()
-                    ? "bg-[#4caf50] text-white"
-                    : "text-[#b0b0b0] hover:bg-[#383838] hover:text-white"
-                }`}
-              >
-                <span>{v.id}</span>
-                <span class="text-[10px] uppercase tracking-wider">{v.type}</span>
-              </button>
-            )}
-          </For>
+        <div class="version-menu" role="listbox" aria-label="Minecraft versions">
+          <div class="version-menu-head">SELECT A VERSION</div>
+          <div class="version-menu-list">
+            <For each={versionOptions()}>
+              {(option) => (
+                <button
+                  type="button"
+                  class="version-option"
+                  classList={{ "version-option--active": option.id === selectedVersion() }}
+                  role="option"
+                  aria-selected={option.id === selectedVersion()}
+                  onClick={() => choose(option.id)}
+                >
+                  <img class="version-option-icon" src={grassIcon} alt="" />
+                  <span class="version-option-text">
+                    <span class="version-option-label">{option.label}</span>
+                    <span class="version-option-id">{option.id}</span>
+                  </span>
+                  <Show
+                    when={option.installed}
+                    fallback={<span class="version-option-status">Not installed</span>}
+                  >
+                    <span class="version-option-status version-option-status--ready">
+                      <Check size={13} /> Installed
+                    </span>
+                  </Show>
+                </button>
+              )}
+            </For>
+          </div>
+          <button
+            type="button"
+            class="version-manage"
+            onClick={() => {
+              setOpen(false);
+              setCurrentTab("installations");
+            }}
+          >
+            Manage installations
+            <ArrowRight size={15} />
+          </button>
         </div>
       </Show>
     </div>

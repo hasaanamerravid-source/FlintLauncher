@@ -1,7 +1,7 @@
 {
   "name": "minecraft-launcher",
   "productName": "Minecraft Launcher",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Minecraft Java Edition Launcher (1:1 clone) with offline support",
   "private": true,
   "type": "module",

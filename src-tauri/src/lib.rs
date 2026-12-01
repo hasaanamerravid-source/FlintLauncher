@@ -3,7 +3,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use tauri::Emitter;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -25,6 +27,7 @@ pub struct Version {
     pub type_field: String,
     pub url: String,
     pub time: String,
+    #[serde(rename(deserialize = "releaseTime"))]
     pub release_time: String,
 }
 
@@ -45,10 +48,14 @@ pub struct VersionDetail {
     pub id: String,
     #[serde(rename = "type")]
     pub type_field: String,
+    #[serde(rename(deserialize = "mainClass"))]
     pub main_class: String,
+    #[serde(rename(deserialize = "minecraftArguments"))]
     pub minecraft_arguments: Option<String>,
+    #[serde(rename(deserialize = "gameArguments"))]
     pub game_arguments: Option<Vec<Value>>,
     pub libraries: Vec<Library>,
+    #[serde(rename(deserialize = "assetIndex"))]
     pub asset_index: AssetIndex,
     pub assets: String,
     pub downloads: Downloads,
@@ -79,11 +86,15 @@ pub struct LibraryDownloads {
 pub struct LibraryRule {
     pub action: String,
     pub os: Option<LibraryRuleOs>,
+    #[serde(default)]
+    pub features: Option<Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LibraryRuleOs {
-    pub name: String,
+    pub name: Option<String>,
+    pub arch: Option<String>,
+    pub version: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -99,6 +110,7 @@ pub struct AssetIndex {
     pub id: String,
     pub sha1: String,
     pub size: u64,
+    #[serde(rename(deserialize = "totalSize"))]
     pub total_size: u64,
     pub url: String,
 }
@@ -109,10 +121,21 @@ pub struct Downloads {
     pub server: Option<Download>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct GameArguments {
+    #[serde(default)]
     pub game: Vec<Value>,
+    #[serde(default)]
     pub jvm: Vec<Value>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct InstallProgress {
+    pub stage: String,
+    pub message: String,
+    pub current: u64,
+    pub total: u64,
+    pub percent: u8,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -171,7 +194,7 @@ impl AppState {
             game_dir: RwLock::new(game_dir),
             http: reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(30))
-                .user_agent("MinecraftLauncher/1.0 (https://minecraft.net/)")
+                .user_agent(concat!("FlintLauncher/", env!("CARGO_PKG_VERSION")))
                 .build()?,
         })
     }
@@ -194,8 +217,7 @@ fn default_game_dir() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Ok(d) = std::env::var("HOME") {
-            return Path::new(&d)
-                .join("Library/Application Support/minecraft");
+            return Path::new(&d).join("Library/Application Support/minecraft");
         }
     }
     #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
@@ -234,10 +256,7 @@ async fn get_game_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<String, 
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn set_game_dir(
-    state: tauri::State<'_, Arc<AppState>>,
-    dir: String,
-) -> Result<(), String> {
+async fn set_game_dir(state: tauri::State<'_, Arc<AppState>>, dir: String) -> Result<(), String> {
     let path = PathBuf::from(&dir);
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let mut g = state.game_dir.write().await;
@@ -246,9 +265,7 @@ async fn set_game_dir(
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn fetch_versions(
-    state: tauri::State<'_, Arc<AppState>>,
-) -> Result<VersionManifest, String> {
+async fn fetch_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<VersionManifest, String> {
     let text = state
         .http
         .get(VERSION_MANIFEST_URL)
@@ -268,48 +285,102 @@ async fn fetch_versions(
 
 #[tauri::command(rename_all = "snake_case")]
 async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Version>, String> {
-    let v = state.versions.read().await;
-    if v.is_empty() {
-        // try fetching
-        drop(v);
-        return fetch_versions(state).await.map(|m| m.versions);
+    // Local-only: scan the versions folder. Never touches the network, so merely
+    // opening the launcher cannot start downloads.
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = versions_dir(&game_dir);
+    let mut out: Vec<Version> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().to_string();
+            let json_path = path.join(format!("{}.json", id));
+            if !json_path.exists() {
+                continue;
+            }
+            let raw = fs::read_to_string(&json_path).unwrap_or_default();
+            let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+            let type_field = v
+                .get("type")
+                .and_then(|x| x.as_str())
+                .unwrap_or("release")
+                .to_string();
+            let release_time = v
+                .get("releaseTime")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            let time = v
+                .get("time")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            out.push(Version {
+                id,
+                type_field,
+                url: String::new(),
+                time,
+                release_time,
+            });
+        }
     }
-    Ok(v.clone())
+    out.sort_by(|a, b| b.release_time.cmp(&a.release_time));
+    Ok(out)
 }
 
+// True only when the client jar, version json and asset index all exist locally.
 #[tauri::command(rename_all = "snake_case")]
-async fn get_version_detail(version_id: String) -> Result<VersionDetail, String> {
-    // First fetch manifest to get the version URL
-    let manifest_text = reqwest::Client::new()
-        .get(VERSION_MANIFEST_URL)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    let manifest: VersionManifest = serde_json::from_str(&manifest_text).map_err(|e| e.to_string())?;
-    let version_entry = manifest
-        .versions
-        .iter()
-        .find(|v| v.id == version_id)
-        .ok_or_else(|| format!("Version {} not found in manifest", version_id))?;
-    let detail_text = reqwest::Client::new()
-        .get(&version_entry.url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .text()
-        .await
-        .map_err(|e| e.to_string())?;
-    let detail: VersionDetail = serde_json::from_str(&detail_text).map_err(|e| e.to_string())?;
-    Ok(detail)
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn list_profiles(
+async fn is_version_installed(
     state: tauri::State<'_, Arc<AppState>>,
-) -> Result<Vec<Profile>, String> {
+    version_id: String,
+) -> Result<bool, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let ver_dir = versions_dir(&game_dir).join(&version_id);
+    let json_path = ver_dir.join(format!("{}.json", version_id));
+    let jar_path = ver_dir.join(format!("{}.jar", version_id));
+    if !json_path.exists() || !jar_path.exists() {
+        return Ok(false);
+    }
+    if let Ok(raw) = fs::read_to_string(&json_path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(index_id) = v
+                .get("assetIndex")
+                .and_then(|a| a.get("id"))
+                .and_then(|i| i.as_str())
+            {
+                let idx = assets_dir(&game_dir)
+                    .join("indexes")
+                    .join(format!("{}.json", index_id));
+                if !idx.exists() {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn get_version_detail(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+) -> Result<VersionDetail, String> {
+    // Local-only: reading a version never contacts Mojang. Installation is the
+    // only command that is allowed to download metadata.
+    let game_dir = state.game_dir.read().await.clone();
+    let path = versions_dir(&game_dir)
+        .join(&version_id)
+        .join(format!("{}.json", version_id));
+    let raw = fs::read_to_string(&path)
+        .map_err(|_| format!("Minecraft {} is not installed.", version_id))?;
+    serde_json::from_str(&raw).map_err(|e| format!("Invalid version metadata: {}", e))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Profile>, String> {
     let dir = state.game_dir.read().await;
     let path = profiles_path(&dir);
     drop(dir);
@@ -389,143 +460,358 @@ async fn launch_game(
             .unwrap_or_else(|| dir.to_string_lossy().to_string())
     };
     let game_dir_path = PathBuf::from(&game_dir);
+    let version_dir = versions_dir(&game_dir_path).join(&request.version_id);
+    let json_path = version_dir.join(format!("{}.json", request.version_id));
+    let client_jar = version_dir.join(format!("{}.jar", request.version_id));
 
-    // Fetch version detail
-    let detail = get_version_detail(request.version_id.clone()).await?;
-
-    // Build classpath from libraries
-    let mut classpath_entries: Vec<String> = Vec::new();
-    let lib_dir = libraries_dir(&game_dir_path);
-    let client_jar = versions_dir(&game_dir_path)
-        .join(&request.version_id)
-        .join(format!("{}.jar", request.version_id));
-
-    // Add client jar
-    if client_jar.exists() {
-        classpath_entries.push(client_jar.to_string_lossy().to_string());
+    if !json_path.exists() || !client_jar.exists() {
+        return Err(format!(
+            "Minecraft {} is not installed yet. Click INSTALL first.",
+            request.version_id
+        ));
     }
 
-    // Add libraries
+    // Read the version detail from disk. No network request at launch time.
+    let raw = fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
+    let detail: VersionDetail =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid version metadata: {}", e))?;
+
+    // Resolve the selected offline profile (falls back to "Player").
+    let stored_profiles: Vec<Profile> = {
+        let dir = state.game_dir.read().await;
+        let path = profiles_path(&dir);
+        drop(dir);
+        fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    };
+    let selected = stored_profiles
+        .iter()
+        .find(|p| p.id == request.profile_id || p.name == request.profile_id);
+    let player_name = selected
+        .map(|p| p.username.clone().unwrap_or_else(|| p.name.clone()))
+        .unwrap_or_else(|| "Player".to_string());
+    let player_uuid = selected
+        .and_then(|p| p.uuid.clone())
+        .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string())
+        .replace('-', "");
+
+    let lib_dir = libraries_dir(&game_dir_path);
+    let assets_root = assets_dir(&game_dir_path);
+    let natives_dir = version_dir.join("natives");
+    fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
+
+    // Build the classpath from the client jar + every applicable library.
+    let mut classpath_entries: Vec<String> = vec![client_jar.to_string_lossy().to_string()];
     for lib in &detail.libraries {
         if !should_apply_library(lib) {
             continue;
         }
-        let lib_path = resolve_library_path(&lib_dir, lib);
-        if let Some(p) = lib_path {
+        if let Some(art) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
+            let p = lib_dir.join(&art.path);
             if p.exists() {
                 classpath_entries.push(p.to_string_lossy().to_string());
             }
-            // natives
-            if let Some(ref natives) = lib.natives {
-                let native_key = platform_native_key();
-                if let Some(native_name) = natives.get(&native_key) {
-                    if let Some(ref downloads) = lib.downloads {
-                        if let Some(classifiers) = &downloads.classifiers {
-                            if let Some(native_dl) = classifiers.get(native_name) {
-                                let native_path = lib_dir.join(&native_dl.path);
-                                if native_path.exists() {
-                                    classpath_entries.push(native_path.to_string_lossy().to_string());
-                                }
-                            }
-                        }
+        }
+        if let Some(natives) = &lib.natives {
+            let native_key = platform_native_key();
+            if let Some(native_name) = natives.get(&native_key) {
+                if let Some(native_dl) = lib
+                    .downloads
+                    .as_ref()
+                    .and_then(|d| d.classifiers.as_ref())
+                    .and_then(|c| c.get(native_name))
+                {
+                    let native_path = lib_dir.join(&native_dl.path);
+                    if native_path.exists() {
+                        classpath_entries.push(native_path.to_string_lossy().to_string());
                     }
                 }
             }
         }
     }
+    let separator = if cfg!(target_os = "windows") {
+        ";"
+    } else {
+        ":"
+    };
+    let classpath = classpath_entries.join(separator);
+    let width = request.width.unwrap_or(854);
+    let height = request.height.unwrap_or(480);
+    let max_memory = request.max_memory.unwrap_or(2048).max(512);
 
-    let classpath = classpath_entries.join(if cfg!(target_os = "windows") { ";" } else { ":" });
+    // Token map used by modern (1.13+) argument arrays.
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("auth_player_name", player_name);
+    vars.insert("version_name", request.version_id.clone());
+    vars.insert("game_directory", game_dir.clone());
+    vars.insert("assets_root", assets_root.to_string_lossy().to_string());
+    vars.insert("assets_index_name", detail.assets.clone());
+    vars.insert("auth_uuid", player_uuid);
+    vars.insert("auth_access_token", "0".to_string());
+    vars.insert("clientid", "0".to_string());
+    vars.insert("auth_xuid", "0".to_string());
+    vars.insert("user_type", "legacy".to_string());
+    vars.insert("version_type", detail.type_field.clone());
+    vars.insert("user_properties", "{}".to_string());
+    vars.insert("game_assets", assets_root.to_string_lossy().to_string());
+    vars.insert("resolution_width", width.to_string());
+    vars.insert("resolution_height", height.to_string());
+    vars.insert(
+        "natives_directory",
+        natives_dir.to_string_lossy().to_string(),
+    );
+    vars.insert("launcher_name", "flint-launcher".to_string());
+    vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
+    vars.insert("classpath", classpath.clone());
+    vars.insert("classpath_separator", separator.to_string());
+    vars.insert("library_directory", lib_dir.to_string_lossy().to_string());
 
-    // Build JVM arguments
-    let mut jvm_args: Vec<String> = Vec::new();
-    jvm_args.push("-Xmx1G".to_string());
-    if let Some(mem) = request.max_memory {
-        jvm_args = jvm_args
-            .into_iter()
-            .filter(|a| !a.starts_with("-Xmx"))
-            .collect();
-        jvm_args.push(format!("-Xmx{}M", mem));
-    }
-    jvm_args.push("-Djava.library.path=".to_string()
-        + &lib_dir.to_string_lossy());
-    jvm_args.push("-Dminecraft.launcher.brand=tauri-launcher".to_string());
-    jvm_args.push("-Dminecraft.launcher.version=1.0.0".to_string());
-
-    // Find main class
-    let main_class = detail.main_class;
-
-    // Build game arguments (simplified - use minecraft_arguments if present)
+    let mut args: Vec<String> = Vec::new();
     let mut game_args: Vec<String> = Vec::new();
-    if let Some(args) = &detail.minecraft_arguments {
-        // Very basic token replacement
-        let arg_str = args
-            .replace("${auth_player_name}", request.profile_id.as_str())
-            .replace("${version_name}", &request.version_id)
-            .replace("${game_directory}", &game_dir)
-            .replace("${assets_root}", &assets_dir(&game_dir_path).to_string_lossy())
-            .replace("${assets_index_name}", &detail.assets)
-            .replace("${auth_uuid}", "00000000-0000-0000-0000-000000000000")
-            .replace("${auth_access_token}", "offline")
-            .replace("${user_type}", "mojang")
-            .replace("${version_type}", detail.type_field.as_str())
-            .replace("${resolution_width}", &request.width.unwrap_or(857).to_string())
-            .replace("${resolution_height}", &request.height.unwrap_or(460).to_string());
-        for token in arg_str.split(' ') {
-            if !token.is_empty() {
-                game_args.push(token.to_string());
+    let mut has_classpath = false;
+
+    if let Some(arguments) = &detail.arguments {
+        let mut jvm_values: Vec<String> = Vec::new();
+        collect_arg_values(&arguments.jvm, &mut jvm_values);
+        for raw_arg in jvm_values {
+            let value = substitute_tokens(&raw_arg, &vars);
+            if value == "-cp" || value == "-classpath" {
+                has_classpath = true;
             }
+            if value.starts_with("-Xmx") || value.starts_with("-Xms") {
+                continue;
+            }
+            args.push(value);
+        }
+
+        let mut game_values: Vec<String> = Vec::new();
+        collect_arg_values(&arguments.game, &mut game_values);
+        for raw_arg in game_values {
+            game_args.push(substitute_tokens(&raw_arg, &vars));
+        }
+    } else if let Some(legacy_args) = &detail.minecraft_arguments {
+        for token in legacy_args.split_whitespace() {
+            game_args.push(substitute_tokens(token, &vars));
         }
     }
 
-    let java_cmd = "java";
-    let mut full_cmd: Vec<String> = Vec::new();
-    full_cmd.push(java_cmd.to_string());
-    full_cmd.extend(jvm_args);
-    full_cmd.push("-cp".to_string());
-    full_cmd.push(classpath.clone());
-    full_cmd.push(main_class);
-    full_cmd.extend(game_args);
+    // Ensure a classpath and native path are present even for old manifests.
+    if !has_classpath {
+        args.push("-cp".to_string());
+        args.push(classpath);
+    }
+    if !args.iter().any(|a| a.starts_with("-Djava.library.path")) {
+        args.push(format!(
+            "-Djava.library.path={}",
+            natives_dir.to_string_lossy()
+        ));
+    }
+    args.insert(0, format!("-Xmx{}M", max_memory));
+    args.push(detail.main_class.clone());
+    args.extend(game_args);
+
+    // Actually start the game (previous version only printed the command).
+    let mut command = Command::new("java");
+    command.args(&args).current_dir(&game_dir_path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let child = command.spawn().map_err(|e| {
+        format!(
+            "Could not start Java ({}). Install Java 21+ and make sure `java` is on your PATH.",
+            e
+        )
+    })?;
 
     Ok(LaunchResult {
         success: true,
-        message: format!("Launching Minecraft {}", request.version_id),
-        command: Some(full_cmd.join(" ")),
+        message: format!(
+            "Minecraft {} is launching (pid {})",
+            request.version_id,
+            child.id()
+        ),
+        command: Some(format!("java {}", args.join(" "))),
     })
+}
+
+fn java_major_version(output: &str) -> Option<u32> {
+    for line in output.lines() {
+        let Some(version_start) = line.find('"') else {
+            continue;
+        };
+        let rest = &line[version_start + 1..];
+        let Some(version_end) = rest.find('"') else {
+            continue;
+        };
+        let version = &rest[..version_end];
+        let mut parts = version.split(|c: char| !c.is_ascii_digit());
+        let Some(first) = parts.next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        let major = if first == 1 {
+            parts.next().and_then(|p| p.parse::<u32>().ok())
+        } else {
+            Some(first)
+        };
+        if let Some(major) = major {
+            return Some(major);
+        }
+    }
+    None
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn check_java_installed() -> Result<bool, String> {
-    use std::process::Command;
-    let output = Command::new("java").arg("-version").output();
-    match output {
-        Ok(o) => Ok(o.status.success()),
-        Err(_) => Ok(false),
-    }
+    // Modern Minecraft (1.20.5+) needs Java 21 or newer, so a successful
+    // `java -version` is not enough: parse the major version too.
+    let output = match Command::new("java").arg("-version").output() {
+        Ok(output) => output,
+        Err(_) => return Ok(false),
+    };
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(java_major_version(&text).is_some_and(|major| major >= 21))
 }
 
 // -----------------------------------------------------------------------------
 // Library resolution helpers
 // -----------------------------------------------------------------------------
 
+fn current_os_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "windows"
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "osx"
+    }
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    {
+        "linux"
+    }
+}
+
+fn current_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x86_64",
+        "x86" => "x86",
+        "aarch64" => "arm64",
+        "arm" => "arm32",
+        _ => "x86_64",
+    }
+}
+
+fn rule_os_matches(os: &LibraryRuleOs) -> bool {
+    let name_ok = os
+        .name
+        .as_deref()
+        .map_or(true, |name| name == current_os_name());
+    let arch_ok = os
+        .arch
+        .as_deref()
+        .map_or(true, |arch| arch == current_arch());
+    name_ok && arch_ok
+}
+
 fn should_apply_library(lib: &Library) -> bool {
-    if let Some(rules) = &lib.rules {
-        let mut allow = false;
-        for rule in rules {
-            let os_match = rule.os.as_ref().map_or(true, |os| {
-                os.name == "windows" || os.name == "osx" || os.name == "linux"
-            });
-            if os_match {
-                match rule.action.as_str() {
-                    "allow" => allow = true,
-                    "disallow" => allow = false,
+    let Some(rules) = &lib.rules else {
+        return true;
+    };
+    // If the list only contains "disallow" rules, the default is allowed.
+    let has_allow = rules.iter().any(|r| r.action == "allow");
+    let mut allow = !has_allow;
+    for rule in rules {
+        let os_match = rule.os.as_ref().map_or(true, rule_os_matches);
+        if os_match {
+            match rule.action.as_str() {
+                "allow" => allow = true,
+                "disallow" => allow = false,
+                _ => {}
+            }
+        }
+    }
+    allow
+}
+
+fn json_rule_matches(rule: &Value) -> bool {
+    if let Some(os) = rule.get("os") {
+        if let Some(name) = os.get("name").and_then(|v| v.as_str()) {
+            if name != current_os_name() {
+                return false;
+            }
+        }
+        if let Some(arch) = os.get("arch").and_then(|v| v.as_str()) {
+            if arch != current_arch() {
+                return false;
+            }
+        }
+    }
+    // We never enable experimental features (demo mode, quick play, ...).
+    if let Some(features) = rule.get("features").and_then(|v| v.as_object()) {
+        for (_key, value) in features {
+            if value.as_bool().unwrap_or(false) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn collect_arg_values(args: &[Value], out: &mut Vec<String>) {
+    for arg in args {
+        match arg {
+            Value::String(s) => out.push(s.clone()),
+            Value::Object(obj) => {
+                let allowed = match obj.get("rules").and_then(|r| r.as_array()) {
+                    None => true,
+                    Some(rules) => {
+                        let mut allow = false;
+                        for rule in rules {
+                            if !json_rule_matches(rule) {
+                                continue;
+                            }
+                            match rule.get("action").and_then(|v| v.as_str()) {
+                                Some("disallow") => allow = false,
+                                _ => allow = true,
+                            }
+                        }
+                        allow
+                    }
+                };
+                if !allowed {
+                    continue;
+                }
+                match obj.get("value") {
+                    Some(Value::String(s)) => out.push(s.clone()),
+                    Some(Value::Array(values)) => {
+                        for v in values {
+                            if let Some(s) = v.as_str() {
+                                out.push(s.to_string());
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
+            _ => {}
         }
-        allow
-    } else {
-        true
     }
+}
+
+fn substitute_tokens(input: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = input.to_string();
+    for (key, value) in vars {
+        out = out.replace(&format!("${{{}}}", key), value);
+    }
+    out
 }
 
 fn platform_native_key() -> String {
@@ -543,21 +829,11 @@ fn platform_native_key() -> String {
     }
 }
 
-fn resolve_library_path(lib_dir: &Path, lib: &Library) -> Option<PathBuf> {
-    let downloads = lib.downloads.as_ref()?;
-    let artifact = downloads.artifact.as_ref()?;
-    Some(lib_dir.join(&artifact.path))
-}
-
 // -----------------------------------------------------------------------------
 // Download + install a version (libraries, assets, client jar)
 // -----------------------------------------------------------------------------
 
-async fn download_file(
-    client: &reqwest::Client,
-    url: &str,
-    dest: &Path,
-) -> Result<(), String> {
+async fn download_file(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), String> {
     if let Some(p) = dest.parent() {
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
@@ -577,13 +853,40 @@ async fn download_file(
     Ok(())
 }
 
+fn emit_install(app: &tauri::AppHandle, stage: &str, message: String, current: u64, total: u64) {
+    let percent = if total == 0 {
+        0
+    } else {
+        ((current.saturating_mul(100)) / total).min(100) as u8
+    };
+    let _ = app.emit(
+        "install-progress",
+        InstallProgress {
+            stage: stage.to_string(),
+            message,
+            current,
+            total,
+            percent,
+        },
+    );
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn install_version(
     state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
     version_id: String,
 ) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
+
+    emit_install(
+        &app,
+        "preparing",
+        "Contacting Mojang services…".to_string(),
+        0,
+        1,
+    );
 
     // 1. Fetch + store the raw version JSON
     let manifest_text = http
@@ -594,7 +897,8 @@ async fn install_version(
         .text()
         .await
         .map_err(|e| e.to_string())?;
-    let manifest: VersionManifest = serde_json::from_str(&manifest_text).map_err(|e| e.to_string())?;
+    let manifest: VersionManifest =
+        serde_json::from_str(&manifest_text).map_err(|e| e.to_string())?;
     let entry = manifest
         .versions
         .iter()
@@ -604,6 +908,13 @@ async fn install_version(
     let ver_dir = versions_dir(&game_dir).join(&version_id);
     fs::create_dir_all(&ver_dir).map_err(|e| e.to_string())?;
 
+    emit_install(
+        &app,
+        "metadata",
+        "Downloading version metadata…".to_string(),
+        0,
+        1,
+    );
     let raw_json = http
         .get(&entry.url)
         .send()
@@ -612,25 +923,87 @@ async fn install_version(
         .text()
         .await
         .map_err(|e| e.to_string())?;
-    fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json).map_err(|e| e.to_string())?;
+    fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
+        .map_err(|e| e.to_string())?;
 
     let detail: VersionDetail = serde_json::from_str(&raw_json).map_err(|e| e.to_string())?;
 
-    // 2. Client JAR
+    // 2. Asset index first (we need it to know how many files to download).
+    let assets = assets_dir(&game_dir);
+    let idx_dir = assets.join("indexes");
+    fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
+    let idx_path = idx_dir.join(format!("{}.json", detail.asset_index.id));
+    emit_install(&app, "assets", "Downloading asset index…".to_string(), 0, 1);
+    download_file(&http, &detail.asset_index.url, &idx_path).await?;
+
+    let mut asset_objects: Vec<(String, String)> = Vec::new(); // (hash, relative path)
+    if let Ok(idx_text) = fs::read_to_string(&idx_path) {
+        if let Ok(idx_json) = serde_json::from_str::<serde_json::Value>(&idx_text) {
+            if let Some(objects) = idx_json.get("objects").and_then(|o| o.as_object()) {
+                for (_name, obj) in objects {
+                    if let Some(hash) = obj.get("hash").and_then(|h| h.as_str()) {
+                        let prefix = &hash[..2.min(hash.len())];
+                        asset_objects.push((hash.to_string(), prefix.to_string()));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Compute total work: client + libraries/natives + asset index + assets.
+    let libraries: Vec<&Library> = detail
+        .libraries
+        .iter()
+        .filter(|lib| should_apply_library(lib))
+        .collect();
+    let mut total: u64 = 2; // client jar + asset index
+    for lib in &libraries {
+        if lib
+            .downloads
+            .as_ref()
+            .and_then(|d| d.artifact.as_ref())
+            .is_some()
+        {
+            total += 1;
+        }
+        if let Some(natives) = &lib.natives {
+            if let Some(native_name) = natives.get(&platform_native_key()) {
+                if lib
+                    .downloads
+                    .as_ref()
+                    .and_then(|d| d.classifiers.as_ref())
+                    .and_then(|c| c.get(native_name))
+                    .is_some()
+                {
+                    total += 1;
+                }
+            }
+        }
+    }
+    total += asset_objects.len() as u64;
+    let mut done: u64 = 1; // asset index already downloaded
+
+    // 4. Client JAR
     if let Some(client) = &detail.downloads.client {
+        emit_install(
+            &app,
+            "client",
+            "Downloading Minecraft client…".to_string(),
+            done,
+            total,
+        );
         let jar = ver_dir.join(format!("{}.jar", version_id));
         download_file(&http, &client.url, &jar).await?;
     }
+    done += 1;
 
-    // 3. Libraries (+ natives classifier jars)
+    // 5. Libraries (+ natives classifier jars)
     let lib_dir = libraries_dir(&game_dir);
-    for lib in &detail.libraries {
-        if !should_apply_library(lib) {
-            continue;
-        }
+    for (index, lib) in libraries.iter().enumerate() {
         if let Some(downloads) = &lib.downloads {
             if let Some(art) = &downloads.artifact {
                 download_file(&http, &art.url, &lib_dir.join(&art.path)).await?;
+                done += 1;
             }
             // natives classifier
             if let Some(natives) = &lib.natives {
@@ -639,44 +1012,54 @@ async fn install_version(
                     if let Some(classifiers) = &downloads.classifiers {
                         if let Some(nat) = classifiers.get(native_name) {
                             download_file(&http, &nat.url, &lib_dir.join(&nat.path)).await?;
+                            done += 1;
                         }
                     }
                 }
             }
         }
-    }
-
-    // 4. Asset index + assets
-    let assets = assets_dir(&game_dir);
-    let idx_dir = assets.join("indexes");
-    fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
-    let idx_path = idx_dir.join(format!("{}.json", detail.asset_index.id));
-    download_file(&http, &detail.asset_index.url, &idx_path).await?;
-
-    // download individual assets
-    if let Ok(idx_text) = fs::read_to_string(&idx_path) {
-        if let Ok(idx_json) = serde_json::from_str::<serde_json::Value>(&idx_text) {
-            if let Some(objects) = idx_json.get("objects").and_then(|o| o.as_object()) {
-                let obj_root = assets.join("objects");
-                for (_name, obj) in objects {
-                    if let Some(hash) = obj.get("hash").and_then(|h| h.as_str()) {
-                        let prefix = &hash[..2.min(hash.len())];
-                        let dest = obj_root.join(prefix).join(hash);
-                        if dest.exists() {
-                            continue;
-                        }
-                        let url = format!(
-                            "https://resources.download.minecraft.net/{}/{}",
-                            prefix, hash
-                        );
-                        // best-effort; don't fail whole install on a single asset
-                        let _ = download_file(&http, &url, &dest).await;
-                    }
-                }
-            }
+        if index % 4 == 0 || index + 1 == libraries.len() {
+            emit_install(
+                &app,
+                "libraries",
+                format!("Downloading libraries ({}/{})", index + 1, libraries.len()),
+                done,
+                total,
+            );
         }
     }
 
+    // 6. Download individual assets
+    let obj_root = assets.join("objects");
+    for (index, (hash, prefix)) in asset_objects.iter().enumerate() {
+        let dest = obj_root.join(prefix).join(hash);
+        if !dest.exists() {
+            let url = format!(
+                "https://resources.download.minecraft.net/{}/{}",
+                prefix, hash
+            );
+            // best-effort; don't fail the whole install on a single asset
+            let _ = download_file(&http, &url, &dest).await;
+        }
+        done += 1;
+        if index % 25 == 0 || index + 1 == asset_objects.len() {
+            emit_install(
+                &app,
+                "assets",
+                format!("Downloading assets ({}/{})", index + 1, asset_objects.len()),
+                done,
+                total,
+            );
+        }
+    }
+
+    emit_install(
+        &app,
+        "done",
+        format!("Minecraft {} is ready", version_id),
+        total,
+        total,
+    );
     Ok(format!("Installed Minecraft {}", version_id))
 }
 
@@ -697,6 +1080,7 @@ pub fn run() {
             set_game_dir,
             fetch_versions,
             list_versions,
+            is_version_installed,
             get_version_detail,
             list_profiles,
             save_profiles,
@@ -709,4 +1093,36 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::java_major_version;
+
+    #[test]
+    fn parses_modern_java_versions() {
+        assert_eq!(
+            java_major_version("openjdk version \"21.0.2\" 2024-01-16"),
+            Some(21)
+        );
+        assert_eq!(
+            java_major_version("openjdk version \"25-ea\" 2025-03-01"),
+            Some(25)
+        );
+        assert_eq!(
+            java_major_version("java version \"17.0.11\" 2024-04-16"),
+            Some(17)
+        );
+    }
+
+    #[test]
+    fn parses_legacy_java_versions() {
+        assert_eq!(java_major_version("java version \"1.8.0_401\""), Some(8));
+    }
+
+    #[test]
+    fn rejects_unknown_output() {
+        assert_eq!(java_major_version("no version here"), None);
+        assert_eq!(java_major_version("java version \"\""), None);
+    }
 }
