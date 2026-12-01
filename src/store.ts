@@ -609,14 +609,15 @@ export async function checkForUpdates(): Promise<{
   available: boolean;
   version?: string;
   notes?: string;
+  error?: string;
 }> {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
     if (!update) return { available: false };
     return { available: true, version: update.version, notes: update.body };
-  } catch {
-    return { available: false };
+  } catch (e) {
+    return { available: false, error: String(e) };
   }
 }
 

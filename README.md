@@ -109,7 +109,7 @@ cargo test
 ## Configuration
 
 - **Game directory.** Change it in Settings. The default is the standard `.minecraft` folder for your platform. Set `MC_LAUNCHER_DIR` to override it before launch.
-- **Memory.** Choose 1 to 8 GB in Settings. 2 GB is enough for vanilla.
+- **Memory.** Choose 1 to 16 GB in Settings. 2 GB is enough for vanilla.
 - **Versions.** The selector offers the current release (`26.3`) and snapshot (`26.4-pre-2`), plus versions already installed locally. Other version IDs can be entered under **Installations → New installation**; the ID is resolved against Mojang's manifest only when you confirm the install.
 
 ## Project layout

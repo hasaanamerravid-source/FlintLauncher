@@ -2,7 +2,7 @@ import { createSignal, Show } from "solid-js";
 import { checkForUpdates, installUpdate } from "../store";
 import { Download, Refresh } from "./Icons";
 
-type UpdateStatus = "idle" | "checking" | "available" | "latest" | "updating" | "unsupported";
+type UpdateStatus = "idle" | "checking" | "available" | "latest" | "updating" | "unsupported" | "error";
 
 function isDesktop() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -11,6 +11,7 @@ function isDesktop() {
 function UpdateButton() {
   const [status, setStatus] = createSignal<UpdateStatus>("idle");
   const [version, setVersion] = createSignal<string | null>(null);
+  const [err, setErr] = createSignal<string | null>(null);
 
   async function check() {
     if (!isDesktop()) {
@@ -22,6 +23,9 @@ function UpdateButton() {
     if (result.available) {
       setVersion(result.version ?? null);
       setStatus("available");
+    } else if (result.error) {
+      setErr(result.error);
+      setStatus("error");
     } else {
       setVersion(null);
       setStatus("latest");
@@ -42,6 +46,8 @@ function UpdateButton() {
         return `Install update ${version() ?? ""}`.trim();
       case "latest":
         return "You’re up to date";
+      case "error":
+        return "Couldn’t check for updates";
       case "updating":
         return "Installing update…";
       case "unsupported":
@@ -75,6 +81,9 @@ function UpdateButton() {
       </button>
       <Show when={status() === "available"}>
         <span class="update-note">A newer launcher build is ready to install.</span>
+      </Show>
+      <Show when={status() === "error"}>
+        <span class="update-note">{err()}</span>
       </Show>
     </div>
   );

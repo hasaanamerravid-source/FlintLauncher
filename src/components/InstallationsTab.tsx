@@ -14,8 +14,7 @@ import {
   fetchVersionManifest,
   fetchLoaderVersions,
   installLoader,
-  startInstall,
-  setInstallVersionId,
+  openInstallDialog,
 } from "../store";
 import type { McVersion } from "../types";
 import Modal from "./Modal";
@@ -70,7 +69,7 @@ function InstallationsTab() {
       setLoadingLoaders(true);
       void fetchLoaderVersions(l, base).then((vs) => {
         setLoaderVersions(vs);
-        setLoaderVersion(vs[0] ?? "");
+        setLoaderVersion(vs[vs.length - 1] ?? "");
         setLoadingLoaders(false);
       });
     } else {
@@ -88,8 +87,7 @@ function InstallationsTab() {
 
   function chooseVersion(versionId: string) {
     setPickerOpen(false);
-    setInstallVersionId(versionId);
-    void startInstall();
+    openInstallDialog(versionId);
   }
 
   function chooseLoaderInstall() {

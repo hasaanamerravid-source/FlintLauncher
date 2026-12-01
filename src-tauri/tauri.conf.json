@@ -22,7 +22,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' asset: https://asset.localhost; img-src 'self' asset: https://asset.localhost data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https://*.mojang.com https://*.minecraft.net https://github.com https://*.githubusercontent.com https://meta.fabricmc.net https://meta.quiltmc.org https://files.minecraftforge.net https://maven.neoforged.net https://maven.minecraftforge.net"
     }
   },
   "bundle": {

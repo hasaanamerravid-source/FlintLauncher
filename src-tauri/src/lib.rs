@@ -69,6 +69,7 @@ pub struct VersionDetail {
     pub java_version: Option<JavaVersion>,
     #[serde(rename = "inheritsFrom")]
     pub inherits_from: Option<String>,
+    pub logging: Option<Logging>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -76,6 +77,25 @@ pub struct JavaVersion {
     pub component: Option<String>,
     #[serde(rename = "majorVersion")]
     pub major_version: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Logging {
+    pub client: Option<LoggingClient>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LoggingClient {
+    pub argument: Option<String>,
+    pub file: Option<LoggingFile>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LoggingFile {
+    pub id: String,
+    pub url: String,
+    pub sha1: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -90,6 +110,13 @@ pub struct Library {
     pub downloads: Option<LibraryDownloads>,
     pub rules: Option<Vec<LibraryRule>>,
     pub natives: Option<HashMap<String, String>>,
+    // Fabric/Quilt/Forge profiles often omit `downloads` and instead publish a
+    // `url` root plus Maven coordinates. Keep these so we can resolve them.
+    pub url: Option<String>,
+    #[serde(rename = "sha1")]
+    pub sha1: Option<String>,
+    #[serde(rename = "size")]
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -155,6 +182,8 @@ pub struct GameArguments {
     pub game: Vec<Value>,
     #[serde(default)]
     pub jvm: Vec<Value>,
+    #[serde(default, rename = "default-user-jvm")]
+    pub default_user_jvm: Vec<Value>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -276,7 +305,9 @@ fn assets_dir(game_dir: &Path) -> PathBuf {
 }
 
 fn profiles_path(game_dir: &Path) -> PathBuf {
-    game_dir.join("launcher_profiles.json")
+    // Use a FlintLauncher-specific file so we never clobber or read the
+    // official launcher's `launcher_profiles.json` (object format).
+    game_dir.join("flint_accounts.json")
 }
 
 // -----------------------------------------------------------------------------
@@ -306,7 +337,10 @@ async fn fetch_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Versio
         .send()
         .await
         .map_err(|e| e.to_string())?
-        .text()
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?        .text()
         .await
         .map_err(|e| e.to_string())?;
     let manifest: VersionManifest = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -333,7 +367,8 @@ async fn fetch_fabric_versions(
         .send()
         .await
         .map_err(|e| e.to_string())?
-        .text()
+        .error_for_status()
+        .map_err(|e| e.to_string())?        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -368,7 +403,8 @@ async fn fetch_quilt_versions(
         .send()
         .await
         .map_err(|e| e.to_string())?
-        .text()
+        .error_for_status()
+        .map_err(|e| e.to_string())?        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -399,7 +435,8 @@ async fn fetch_forge_versions(
         .send()
         .await
         .map_err(|e| e.to_string())?
-        .text()
+        .error_for_status()
+        .map_err(|e| e.to_string())?        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -432,7 +469,8 @@ async fn fetch_neoforge_versions(
         .send()
         .await
         .map_err(|e| e.to_string())?
-        .text()
+        .error_for_status()
+        .map_err(|e| e.to_string())?        .text()
         .await
         .map_err(|e| e.to_string())?;
     // Extract <version>...</version> entries.
@@ -449,23 +487,21 @@ async fn fetch_neoforge_versions(
         .unwrap_or(&game_version)
         .to_string();
     // NeoForge versions start with mc version like 26.1.x
+    let prefix = game_version
+        .split('.')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(".");
     let filtered: Vec<String> = versions
-        .into_iter()
-        .filter(|v| {
-            v.starts_with(
-                &game_version
-                    .split('.')
-                    .take(2)
-                    .collect::<Vec<_>>()
-                    .join("."),
-            )
-        })
+        .iter()
+        .filter(|v| v.starts_with(&format!("{}.", prefix)))
+        .cloned()
         .collect();
     if filtered.is_empty() {
-        // Fall back to latest few
-        Ok(vec![])
+        // Fall back to the last 5 versions overall.
+        let start = versions.len().saturating_sub(5);
+        Ok(versions[start..].to_vec())
     } else {
-        // Return last 5
         let start = filtered.len().saturating_sub(5);
         Ok(filtered[start..].to_vec())
     }
@@ -542,33 +578,50 @@ async fn install_loader_version(
                     index as u64,
                     total.max(1),
                 );
-                let Some(downloads) = &lib.downloads else {
-                    continue;
-                };
-                if let Some(artifact) = &downloads.artifact {
-                    let dest = libraries_dir(&game_dir).join(&artifact.path);
-                    if !dest.exists() {
-                        download_file(
-                            &http,
-                            &artifact.url,
-                            &dest,
-                            Some(artifact.size),
-                            Some(&artifact.sha1),
-                            &app,
-                        )
-                        .await?;
-                    }
-                }
-                if let Some(classifiers) = &downloads.classifiers {
-                    for (_key, dl) in classifiers {
-                        let dest = libraries_dir(&game_dir).join(&dl.path);
+                if let Some(downloads) = &lib.downloads {
+                    if let Some(artifact) = &downloads.artifact {
+                        let dest = libraries_dir(&game_dir).join(&artifact.path);
                         if !dest.exists() {
                             download_file(
                                 &http,
-                                &dl.url,
+                                &artifact.url,
                                 &dest,
-                                Some(dl.size),
-                                Some(&dl.sha1),
+                                Some(artifact.size),
+                                Some(&artifact.sha1),
+                                &app,
+                            )
+                            .await?;
+                        }
+                    }
+                    if let Some(classifiers) = &downloads.classifiers {
+                        for (_key, dl) in classifiers {
+                            let dest = libraries_dir(&game_dir).join(&dl.path);
+                            if !dest.exists() {
+                                download_file(
+                                    &http,
+                                    &dl.url,
+                                    &dest,
+                                    Some(dl.size),
+                                    Some(&dl.sha1),
+                                    &app,
+                                )
+                                .await?;
+                            }
+                        }
+                    }
+                } else if let Some(path) = maven_path(lib) {
+                    // Fabric/Quilt style: Maven coordinates + a `url` base.
+                    let base = lib.url.as_deref().unwrap_or("");
+                    if !base.is_empty() {
+                        let dest = libraries_dir(&game_dir).join(&path);
+                        if !dest.exists() {
+                            let url = format!("{}/{}", base.trim_end_matches('/'), path);
+                            download_file(
+                                &http,
+                                &url,
+                                &dest,
+                                lib.size,
+                                lib.sha1.as_deref(),
                                 &app,
                             )
                             .await?;
@@ -681,24 +734,61 @@ async fn is_version_installed(
     let game_dir = state.game_dir.read().await.clone();
     let ver_dir = versions_dir(&game_dir).join(&version_id);
     let json_path = ver_dir.join(format!("{}.json", version_id));
-    let jar_path = ver_dir.join(format!("{}.jar", version_id));
-    if !json_path.exists() || !jar_path.exists() {
+    if !json_path.exists() {
         return Ok(false);
     }
-    if let Ok(raw) = fs::read_to_string(&json_path) {
+
+    // Loader versions inherit from a base version and have no jar of their own.
+    // Resolve inheritsFrom and verify the base jar instead.
+    let (jar_path, asset_index_id) = if let Ok(raw) = fs::read_to_string(&json_path) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            if let Some(index_id) = v
+            let inherits = v.get("inheritsFrom").and_then(|s| s.as_str());
+            let jar = if inherits.is_some() {
+                // base jar
+                let base = inherits.unwrap();
+                versions_dir(&game_dir)
+                    .join(base)
+                    .join(format!("{}.jar", base))
+            } else {
+                ver_dir.join(format!("{}.jar", version_id))
+            };
+            let idx = v
                 .get("assetIndex")
                 .and_then(|a| a.get("id"))
                 .and_then(|i| i.as_str())
-            {
-                let idx = assets_dir(&game_dir)
-                    .join("indexes")
-                    .join(format!("{}.json", index_id));
-                if !idx.exists() {
-                    return Ok(false);
-                }
-            }
+                .map(|s| s.to_string())
+                .or_else(|| {
+                    if let Some(base) = inherits {
+                        fs::read_to_string(versions_dir(&game_dir).join(base).join(format!("{}.json", base)))
+                            .ok()
+                            .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+                            .and_then(|v| {
+                                v.get("assetIndex")
+                                    .and_then(|a| a.get("id"))
+                                    .and_then(|i| i.as_str())
+                                    .map(|s| s.to_string())
+                            })
+                    } else {
+                        None
+                    }
+                });
+            (jar, idx)
+        } else {
+            (ver_dir.join(format!("{}.jar", version_id)), None)
+        }
+    } else {
+        (ver_dir.join(format!("{}.jar", version_id)), None)
+    };
+
+    if !jar_path.exists() {
+        return Ok(false);
+    }
+    if let Some(index_id) = asset_index_id {
+        let idx = assets_dir(&game_dir)
+            .join("indexes")
+            .join(format!("{}.json", index_id));
+        if !idx.exists() {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -729,7 +819,8 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
         return Ok(Vec::new());
     }
     let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let profiles: Vec<Profile> = serde_json::from_str(&text).unwrap_or_default();
+    let profiles: Vec<Profile> = serde_json::from_str(&text)
+        .map_err(|e| format!("Could not parse accounts file: {}", e))?;
     Ok(profiles)
 }
 
@@ -742,7 +833,10 @@ async fn save_profiles(
     let path = profiles_path(&dir);
     let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
     drop(dir);
-    fs::write(&path, json).map_err(|e| e.to_string())?;
+    // Atomic write: temp file then rename.
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
     let mut p = state.profiles.write().await;
     *p = profiles;
     Ok(())
@@ -755,13 +849,16 @@ async fn create_offline_profile(
     version: String,
 ) -> Result<Profile, String> {
     let id = Uuid::new_v4().to_string();
+    // Offline UUID per Minecraft's scheme: UUID.nameUUIDFromBytes("OfflinePlayer:<name>")
+    let offline_uuid = Uuid::new_v3(&Uuid::nil(), format!("OfflinePlayer:{}", name).as_bytes())
+        .to_string();
     let profile = Profile {
         id,
         name: name.clone(),
         type_field: "offline".to_string(),
         access_token: None,
         username: Some(name.clone()),
-        uuid: Some(Uuid::new_v4().to_string()),
+        uuid: Some(offline_uuid),
         version,
         last_played: None,
         avatar: None,
@@ -899,9 +996,10 @@ async fn launch_game(
 
     if !missing_files.is_empty() {
         return Err(format!(
-            "Minecraft {} is missing {} required file(s). The installation is incomplete; open Installations and reinstall it.",
+            "Minecraft {} is missing {} required file(s): {}. The installation is incomplete; open Installations and reinstall it.",
             request.version_id,
-            missing_files.len()
+            missing_files.len(),
+            missing_files.join(", ")
         ));
     }
 
@@ -962,6 +1060,7 @@ async fn launch_game(
     if let Some(arguments) = &detail.arguments {
         let mut jvm_values: Vec<String> = Vec::new();
         collect_arg_values(&arguments.jvm, &mut jvm_values);
+        collect_arg_values(&arguments.default_user_jvm, &mut jvm_values);
         for raw_arg in jvm_values {
             let value = substitute_tokens(&raw_arg, &vars);
             if value == "-cp" || value == "-classpath" {
@@ -995,6 +1094,20 @@ async fn launch_game(
             natives_dir.to_string_lossy()
         ));
     }
+    // Log4j configuration (security + correct log format/location).
+    if let Some(logging) = &detail.logging {
+        if let Some(client) = &logging.client {
+            if let Some(arg) = &client.argument {
+                if let Some(file) = &client.file {
+                    let log_path = assets_dir(&game_dir_path)
+                        .join("log_configs")
+                        .join(&file.id);
+                    args.push(arg.replace("${path}", &log_path.to_string_lossy()));
+                }
+            }
+        }
+    }
+
     args.insert(0, format!("-Xmx{}M", max_memory));
     args.push(detail.main_class.clone());
     args.extend(game_args);
@@ -1023,8 +1136,20 @@ async fn launch_game(
     }
 
     // Actually start the game (previous version only printed the command).
+    let log_dir = game_dir_path.join("logs");
+    let _ = fs::create_dir_all(&log_dir);
+    let log_file = log_dir.join(format!("flint-{}.log", request.version_id));
+    let stdout_file = fs::File::create(&log_file).ok();
+    let stderr_file = stdout_file.as_ref().map(|f| f.try_clone().ok()).flatten();
+
     let mut command = Command::new("java");
     command.args(&args).current_dir(&game_dir_path);
+    if let Some(f) = stdout_file {
+        command.stdout(f);
+    }
+    if let Some(f) = stderr_file {
+        command.stderr(f);
+    }
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -1166,8 +1291,15 @@ fn resolve_version_detail_inner(
     if detail.downloads.is_none() {
         detail.downloads = base.downloads.clone();
     }
-    if detail.arguments.is_none() {
-        detail.arguments = base.arguments.clone();
+    // Merge arguments instead of replacing: base provides the game's launch
+    // arguments and the loader appends its own JVM/game arguments.
+    let mut merged = base.arguments.clone().unwrap_or_default();
+    if let Some(child) = &detail.arguments {
+        merged.jvm.extend(child.jvm.clone());
+        merged.game.extend(child.game.clone());
+    }
+    if detail.arguments.is_some() || base.arguments.is_some() {
+        detail.arguments = Some(merged);
     }
     if detail.minecraft_arguments.is_none() {
         detail.minecraft_arguments = base.minecraft_arguments.clone();
@@ -1178,9 +1310,14 @@ fn resolve_version_detail_inner(
     if detail.java_version.is_none() {
         detail.java_version = base.java_version.clone();
     }
-    // Libraries: base first, then child's.
+    // Libraries: base first, then child's. Deduplicate by Maven name so a
+    // shared dependency (e.g. ASM) isn't loaded twice.
     let mut libs = base.libraries.clone();
-    libs.extend(detail.libraries.clone());
+    for lib in detail.libraries.clone() {
+        if !libs.iter().any(|existing| existing.name == lib.name) {
+            libs.push(lib);
+        }
+    }
     detail.libraries = libs;
 
     Ok(detail)
@@ -1303,18 +1440,46 @@ fn maven_classifier(lib: &Library) -> Option<&str> {
     parts.next().filter(|classifier| !classifier.is_empty())
 }
 
+/// Relative path of a library jar inside `libraries/`, derived from its
+/// Maven coordinates. Used when the metadata omits a `downloads` block.
+fn maven_path(lib: &Library) -> Option<String> {
+    let mut parts = lib.name.split(':');
+    let group = parts.next()?;
+    let artifact = parts.next()?;
+    let version = parts.next()?;
+    let classifier = parts.next().filter(|c| !c.is_empty());
+    let mut file = format!("{}-{}", artifact, version);
+    if let Some(c) = classifier {
+        file.push_str(&format!("-{}", c));
+    }
+    file.push_str(".jar");
+    Some(format!(
+        "{}/{}/{}/{}",
+        group.replace('.', "/"),
+        artifact,
+        version,
+        file
+    ))
+}
+
 /// Modern version metadata (1.19+) lists native libraries as ordinary
 /// artifacts whose Maven classifier is `natives-*`, for example
 /// `org.lwjgl:lwjgl:3.4.3:natives-linux`.
 fn native_classifier_allowed_for(classifier: &str, os_name: &str, arch: &str) -> bool {
     match os_name {
         "linux" => {
-            classifier == "natives-linux"
-                || (arch == "arm64" && classifier == "natives-linux-arm64")
+            if arch == "arm64" {
+                classifier == "natives-linux-arm64"
+            } else {
+                classifier == "natives-linux"
+            }
         }
         "windows" => {
-            classifier == "natives-windows"
-                || (arch == "arm64" && classifier == "natives-windows-arm64")
+            if arch == "arm64" {
+                classifier == "natives-windows-arm64"
+            } else {
+                classifier == "natives-windows"
+            }
         }
         "osx" => {
             if arch == "arm64" {
@@ -1666,6 +1831,10 @@ async fn install_version(
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
 
+    if version_id.contains("..") || version_id.contains('/') || version_id.contains('\\') {
+        return Err("Invalid version id.".to_string());
+    }
+
     // An install that already succeeded is not a redownload: reuse what is
     // already on disk (version JSON, client jar, asset index).
     if is_version_installed(state, version_id.clone()).await? {
@@ -1734,8 +1903,6 @@ async fn install_version(
 
     let detail: VersionDetail = serde_json::from_str(&raw_json)
         .map_err(|e| format!("Mojang's version metadata could not be parsed: {}", e))?;
-    fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
-        .map_err(|e| e.to_string())?;
 
     let downloads = detail.downloads.clone().unwrap_or_default();
     let client = downloads
@@ -1762,6 +1929,28 @@ async fn install_version(
         &app,
     )
     .await?;
+
+    // Download Log4j config if present (security + correct log format).
+    if let Some(logging) = &detail.logging {
+        if let Some(client) = &logging.client {
+            if let Some(file) = &client.file {
+                let log_dir = assets_dir(&game_dir).join("log_configs");
+                fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+                let log_path = log_dir.join(&file.id);
+                if !log_path.exists() {
+                    let _ = download_file(
+                        &http,
+                        &file.url,
+                        &log_path,
+                        Some(file.size),
+                        Some(&file.sha1),
+                        &app,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
 
     let idx_text = fs::read_to_string(&idx_path)
         .map_err(|e| format!("Could not read the asset index: {}", e))?;
@@ -1896,8 +2085,10 @@ async fn install_version(
     }
 
     // 6. Download individual assets. A single missing sound or language file
-    // is not fatal, so transient failures are retried on the next install.
+    // Asset files are best-effort: one missing sound file shouldn't kill the
+    // install, but a large number of failures means the install is broken.
     let obj_root = assets.join("objects");
+    let mut asset_failures = 0u64;
     for (index, (hash, prefix, size)) in asset_objects.iter().enumerate() {
         let destination = obj_root.join(prefix).join(hash);
         if !destination.exists() {
@@ -1905,7 +2096,12 @@ async fn install_version(
                 "https://resources.download.minecraft.net/{}/{}",
                 prefix, hash
             );
-            let _ = download_file(&http, &url, &destination, Some(*size), Some(hash), &app).await;
+            if download_file(&http, &url, &destination, Some(*size), Some(hash), &app)
+                .await
+                .is_err()
+            {
+                asset_failures += 1;
+            }
         }
         done += 1;
         if index % 25 == 0 || index + 1 == asset_objects.len() {
@@ -1918,6 +2114,17 @@ async fn install_version(
             );
         }
     }
+
+    if asset_failures > 25 {
+        return Err(format!(
+            "Installation stopped: {} asset files could not be downloaded.",
+            asset_failures
+        ));
+    }
+
+    // Write the version JSON last, so a partial download never looks installed.
+    fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
+        .map_err(|e| e.to_string())?;
 
     emit_install(
         &app,
@@ -1940,7 +2147,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(Arc::new(AppState::new().expect("failed to init state")))
+        .manage(Arc::new(AppState::new().unwrap_or_else(|_| {
+            // Fall back to a temp directory so the app still launches.
+            AppState {
+                versions: RwLock::new(Vec::new()),
+                profiles: RwLock::new(Vec::new()),
+                game_dir: RwLock::new(std::env::temp_dir().join("flintlauncher")),
+                http: reqwest::Client::new(),
+            }
+        })))
         .invoke_handler(tauri::generate_handler![
             get_game_dir,
             set_game_dir,

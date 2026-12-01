@@ -103,7 +103,7 @@ function SettingsTab() {
             class="range-input"
             type="range"
             min="1024"
-            max="8192"
+            max="16384"
             step="512"
             value={memoryMb()}
             onInput={(event) => setMemoryMb(Number(event.currentTarget.value))}
@@ -125,13 +125,15 @@ function SettingsTab() {
             <span class="status-copy">
               <strong>
                 {javaInstalled()
-                  ? `Java ${javaStatus()?.required_major ?? 25}+ detected`
+                  ? `Java ${javaStatus()?.detected_major ?? javaStatus()?.required_major ?? 25} detected`
                   : `Java ${javaStatus()?.required_major ?? 25}+ not found`}
               </strong>
               <span>
                 {javaInstalled()
-                  ? `Java ${javaStatus()?.detected_major ?? javaStatus()?.required_major ?? 25} is available on your PATH. Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
-                  : `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer. Install it and add it to your PATH.`}
+                  ? `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
+                  : javaStatus()?.detected_major
+                    ? `Found Java ${javaStatus()?.detected_major}, but Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
+                    : `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer. Install it and add it to your PATH.`}
               </span>
             </span>
           </div>

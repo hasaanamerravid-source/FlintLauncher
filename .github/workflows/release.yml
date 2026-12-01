@@ -13,8 +13,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  check:
+    name: Typecheck and test
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        run: npm install
+      - name: Rust format check
+        run: cd src-tauri && cargo fmt --check
+      - name: Rust tests
+        run: cd src-tauri && cargo test
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
   release:
     name: Build ${{ matrix.platform }}
+    needs: check
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -67,8 +85,7 @@ jobs:
             libayatana-appindicator3-dev patchelf rpm
 
       - name: Install frontend dependencies
-        run: |
-          npm install --no-audit --no-fund || npm run install:curl
+        run: npm install --no-audit --no-fund
 
       - name: Build and upload release
         uses: tauri-apps/tauri-action@v0
