@@ -340,7 +340,8 @@ async fn fetch_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Versio
         .error_for_status()
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?        .text()
+        .map_err(|e| e.to_string())?
+        .text()
         .await
         .map_err(|e| e.to_string())?;
     let manifest: VersionManifest = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -368,7 +369,8 @@ async fn fetch_fabric_versions(
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?        .text()
+        .map_err(|e| e.to_string())?
+        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -404,7 +406,8 @@ async fn fetch_quilt_versions(
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?        .text()
+        .map_err(|e| e.to_string())?
+        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -436,7 +439,8 @@ async fn fetch_forge_versions(
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?        .text()
+        .map_err(|e| e.to_string())?
+        .text()
         .await
         .map_err(|e| e.to_string())?;
     let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -470,7 +474,8 @@ async fn fetch_neoforge_versions(
         .await
         .map_err(|e| e.to_string())?
         .error_for_status()
-        .map_err(|e| e.to_string())?        .text()
+        .map_err(|e| e.to_string())?
+        .text()
         .await
         .map_err(|e| e.to_string())?;
     // Extract <version>...</version> entries.
@@ -616,15 +621,8 @@ async fn install_loader_version(
                         let dest = libraries_dir(&game_dir).join(&path);
                         if !dest.exists() {
                             let url = format!("{}/{}", base.trim_end_matches('/'), path);
-                            download_file(
-                                &http,
-                                &url,
-                                &dest,
-                                lib.size,
-                                lib.sha1.as_deref(),
-                                &app,
-                            )
-                            .await?;
+                            download_file(&http, &url, &dest, lib.size, lib.sha1.as_deref(), &app)
+                                .await?;
                         }
                     }
                 }
@@ -759,15 +757,19 @@ async fn is_version_installed(
                 .map(|s| s.to_string())
                 .or_else(|| {
                     if let Some(base) = inherits {
-                        fs::read_to_string(versions_dir(&game_dir).join(base).join(format!("{}.json", base)))
-                            .ok()
-                            .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-                            .and_then(|v| {
-                                v.get("assetIndex")
-                                    .and_then(|a| a.get("id"))
-                                    .and_then(|i| i.as_str())
-                                    .map(|s| s.to_string())
-                            })
+                        fs::read_to_string(
+                            versions_dir(&game_dir)
+                                .join(base)
+                                .join(format!("{}.json", base)),
+                        )
+                        .ok()
+                        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+                        .and_then(|v| {
+                            v.get("assetIndex")
+                                .and_then(|a| a.get("id"))
+                                .and_then(|i| i.as_str())
+                                .map(|s| s.to_string())
+                        })
                     } else {
                         None
                     }
@@ -819,8 +821,8 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
         return Ok(Vec::new());
     }
     let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let profiles: Vec<Profile> = serde_json::from_str(&text)
-        .map_err(|e| format!("Could not parse accounts file: {}", e))?;
+    let profiles: Vec<Profile> =
+        serde_json::from_str(&text).map_err(|e| format!("Could not parse accounts file: {}", e))?;
     Ok(profiles)
 }
 
@@ -850,8 +852,8 @@ async fn create_offline_profile(
 ) -> Result<Profile, String> {
     let id = Uuid::new_v4().to_string();
     // Offline UUID per Minecraft's scheme: UUID.nameUUIDFromBytes("OfflinePlayer:<name>")
-    let offline_uuid = Uuid::new_v3(&Uuid::nil(), format!("OfflinePlayer:{}", name).as_bytes())
-        .to_string();
+    let offline_uuid =
+        Uuid::new_v3(&Uuid::nil(), format!("OfflinePlayer:{}", name).as_bytes()).to_string();
     let profile = Profile {
         id,
         name: name.clone(),
