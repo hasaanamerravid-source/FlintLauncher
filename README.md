@@ -15,13 +15,21 @@ native webview shell) + **[SolidJS](https://www.solidjs.com/)** + **TypeScript**
 frontend + **Vite** + **Tailwind CSS v3**. Every screen, color, dark theme,
 layout, and interaction mirrors the official launcher, including the **News**
 home, **Installations** manager, version selector, big green **Play** button,
-offline profile, and settings affordances.
+**offline accounts**, an **Update** button, and settings affordances.
 
-## Offline support
+## Offline accounts
 
 Unlike the official launcher (which requires a Microsoft/Mojang account to play
 multiplayer-capable versions and a one-time online setup), this clone ships a
-first-class **Offline mode**:
+first-class **offline accounts** system (`OfflineAccounts.tsx`):
+
+- **Add** an offline account by username (`+ Add`), **list** saved accounts,
+  **switch** active account, **delete** accounts. **No Microsoft/Mojang, no
+  internet.** (See `src/store.ts`: `addOfflineAccount`, `setActiveProfile`,
+  `deleteProfile`, `reloadProfiles`.)
+- `src/components/OfflineAccounts.tsx` renders in the sidebar.
+
+### Offline mode
 
 - **"Play offline"** button on the login screen — no account, no internet
   required for *already-installed* versions.
@@ -78,6 +86,18 @@ package.json
 | `login_offline` | alias creating an offline profile named you choose |
 | `check_java_installed` | run `java -version` to verify a JDK/JRE exists |
 
+## Self-update (Update button)
+
+A header **Update** button (`src/components/UpdateButton.tsx`):
+
+- `checkForUpdates()` → `tauri-plugin-updater.check()`.
+- On availability, becomes **Install update** → `installUpdate()` →
+  `update.downloadAndInstall()` → **`restart_app`** (`app.restart()`).
+- **`tauri-plugin-updater` 2.3.0**, signed releases, `createUpdaterArtifacts`,
+  public key in `tauri.conf.json`, private key in CI secret
+  `TAURI_SIGNING_PRIVATE_KEY`, `latest.json` endpoint on GitHub Releases.
+- Offline-safe: silently no-ops if not in Tauri / no network / no release.
+
 ### Launch model
 
 `launch_game` resolves the version JSON, filters libraries by `rules` +
@@ -113,6 +133,17 @@ npm run tauri dev           # hot-reload SolidJS + Rust
 # 3) produce a release bundle
 npm run tauri build
 ```
+
+## CI — compile on GitHub
+
+`.github/workflows/minecraft-launcher-release.yml` uses
+`tauri-apps/tauri-action@v0`, matrix **Windows / Linux / macOS**, emits
+**`.exe`, `.msi`, `.deb`, `.rpm`, `.AppImage`, `.dmg`, `.app.tar.gz`, `.sig`,
+`latest.json`**, attaches a draft Release + artifacts, uses `npm install`
+(**`install:curl`** fallback), pinned Tauri versions in lockstep, updater
+secrets. Non-destructive: pushes/runs on a branch. Publish the draft to activate
+the Update button. Repo: `hasaanamerravid-source/FlintLauncher`, branch
+`minecraft-launcher-1to1-offline`.
 
 ### Frontend only
 
