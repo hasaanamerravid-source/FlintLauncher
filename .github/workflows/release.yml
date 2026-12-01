@@ -1,15 +1,10 @@
-name: Minecraft Launcher Release
+name: Release
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
-      - minecraft-launcher-1to1-offline
-    tags:
-      - 'minecraft-launcher-v*'
-  release:
-    types: [created]
 
 permissions:
   contents: write
@@ -19,7 +14,7 @@ env:
 
 jobs:
   release:
-    name: Build & release ${{ matrix.platform }}
+    name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,15 +23,15 @@ jobs:
           - os: windows-latest
             platform: windows-x64
             targets: x86_64-pc-windows-msvc
-            bundle: "msi,nsis"
+            args: "--bundles msi,nsis"
           - os: ubuntu-22.04
             platform: linux-x64
             targets: x86_64-unknown-linux-gnu
-            bundle: "deb,appimage,rpm"
+            args: "--bundles deb,appimage,rpm"
           - os: macos-latest
             platform: macos-universal
             targets: "aarch64-apple-darwin,x86_64-apple-darwin"
-            bundle: "app,dmg"
+            args: "--target universal-apple-darwin --bundles app,dmg"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,7 +41,7 @@ jobs:
         with:
           targets: ${{ matrix.targets }}
 
-      - name: Cache cargo registry + target
+      - name: Cache cargo registry and target
         uses: actions/cache@v4
         with:
           path: |
@@ -62,7 +57,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install system dependencies (Linux)
+      - name: Install Linux build dependencies
         if: matrix.os == 'ubuntu-22.04'
         run: |
           sudo apt-get update
@@ -75,26 +70,36 @@ jobs:
         run: |
           npm install --no-audit --no-fund || npm run install:curl
 
-      - name: Build app bundle (Tauri)
+      - name: Build and upload release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          tagName: minecraft-launcher-v__VERSION__
-          releaseName: 'Minecraft Launcher v__VERSION__'
+          tagName: flintlauncher-v__VERSION__
+          releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            See `README.md` for details. Offline accounts + self-update included.
+            **FlintLauncher v__VERSION__** focuses on installs that finish and a launcher that feels finished.
+
+            - Fixed modern Mojang version metadata being rejected during install.
+            - Downloads are verified and written atomically, so a dropped connection cannot leave a broken file behind.
+            - Native libraries are selected for the host OS and CPU, then extracted before launch.
+            - Java is checked per version: 26.3 requires Java 25, and older versions fall back to Java 8.
+            - Only Minecraft: Java Edition appears in the sidebar.
+            - New FlintLauncher icon, window title, and installer metadata.
+
+            Requires the Java runtime declared by each version (Java 25 for 26.3). Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true
           prerelease: false
-          args: --bundles ${{ matrix.bundle }}
           includeUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: ${{ matrix.args }}
 
-      - name: Upload raw artifacts (in addition to Release assets)
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: minecraft-launcher-${{ matrix.platform }}
+          name: flintlauncher-${{ matrix.platform }}
           path: |
             src-tauri/target/release/bundle/**/*.exe
             src-tauri/target/release/bundle/**/*.msi
@@ -105,4 +110,7 @@ jobs:
             src-tauri/target/release/bundle/**/*.app.tar.gz
             src-tauri/target/release/bundle/**/*.nsis.zip
             src-tauri/target/release/bundle/**/*.sig
+            src-tauri/target/universal-apple-darwin/release/bundle/**/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/**/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/**/*.sig
           if-no-files-found: ignore

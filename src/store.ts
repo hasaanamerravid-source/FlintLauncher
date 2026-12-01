@@ -11,7 +11,7 @@ import type {
   Tab,
 } from "./types";
 
-export const APP_VERSION = "1.0.1";
+export const APP_VERSION = "1.0.2";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -60,6 +60,14 @@ export const [launching, setLaunching] = createSignal(false);
 export const [error, setError] = createSignal<string | null>(null);
 export const [gameDir, setGameDir] = createSignal<string>("");
 export const [javaInstalled, setJavaInstalled] = createSignal(false);
+
+export interface JavaStatus {
+  installed: boolean;
+  detected_major: number | null;
+  required_major: number;
+}
+
+export const [javaStatus, setJavaStatus] = createSignal<JavaStatus | null>(null);
 export const [offlineMode, setOfflineMode] = createSignal(false);
 export const [toast, setToast] = createSignal<ToastMessage | null>(null);
 
@@ -115,12 +123,63 @@ const emptyProgress = (): InstallProgress => ({
   percent: 0,
 });
 
+export interface InstallFailure {
+  summary: string;
+  details: string;
+}
+
 export const [installDialogOpen, setInstallDialogOpen] = createSignal(false);
 export const [installVersionId, setInstallVersionId] = createSignal("");
 export const [installRunning, setInstallRunning] = createSignal(false);
 export const [installDone, setInstallDone] = createSignal(false);
-export const [installError, setInstallError] = createSignal<string | null>(null);
+export const [installError, setInstallError] = createSignal<InstallFailure | null>(null);
 export const [installProgress, setInstallProgress] = createSignal<InstallProgress>(emptyProgress());
+
+function explainInstallError(details: string): string {
+  const text = details.toLowerCase();
+
+  if (
+    text.includes("could not be parsed") ||
+    text.includes("missing field") ||
+    text.includes("invalid type") ||
+    text.includes("invalid value")
+  ) {
+    return "The version metadata from Mojang could not be read. Try another version; if it keeps happening, report it on GitHub.";
+  }
+  if (
+    text.includes("timed out") ||
+    text.includes("timeout") ||
+    text.includes("connect") ||
+    text.includes("dns") ||
+    text.includes("network") ||
+    text.includes("request") ||
+    text.includes("download failed")
+  ) {
+    return "FlintLauncher could not reach Mojang's download servers. Check your internet connection and try again.";
+  }
+  if (
+    text.includes("no space") ||
+    text.includes("disk full") ||
+    text.includes("os error 28")
+  ) {
+    return "There is not enough free disk space to finish the installation. Free up some space and try again.";
+  }
+  if (
+    text.includes("permission denied") ||
+    text.includes("access is denied") ||
+    text.includes("read-only") ||
+    text.includes("os error 13")
+  ) {
+    return "FlintLauncher could not write to the game folder. Pick a writable folder in Settings, then try again.";
+  }
+  if (text.includes("404") || text.includes("403") || text.includes("not found")) {
+    return "A file was not available from Mojang. The version may be updating; wait a few minutes and try again.";
+  }
+  if (text.includes("wrong size") || text.includes("integrity check")) {
+    return "A downloaded file was incomplete or damaged. Try again; files that already downloaded will be reused.";
+  }
+  return "The installation did not finish. Check your connection and try again. Files that already downloaded will be reused.";
+}
 
 export function openInstallDialog(versionId?: string) {
   if (installRunning()) {
@@ -170,9 +229,8 @@ export async function startInstall() {
     await refreshSelectedInstalled();
     showToast(`Minecraft ${versionId} is installed.`, "success");
   } catch (e) {
-    const message = String(e);
-    setInstallError(message);
-    setError(message);
+    const details = String(e);
+    setInstallError({ summary: explainInstallError(details), details });
   } finally {
     setInstallRunning(false);
     unlisten?.();
@@ -246,6 +304,7 @@ export async function refreshInstalledVersions() {
 export async function selectVersion(versionId: string) {
   setSelectedVersion(versionId);
   setCheckingInstall(true);
+  void checkJava(versionId);
   try {
     setSelectedInstalled(await detectInstalled(versionId));
   } finally {
@@ -272,18 +331,23 @@ export async function setGameDirectory(dir: string) {
     await invoke("set_game_dir", { dir });
     setGameDir(dir);
     await refreshInstalledVersions();
+    void checkJava();
     showToast("Game directory updated.", "success");
   } catch (e) {
     setError(String(e));
   }
 }
 
-export async function checkJava() {
+export async function checkJava(versionId?: string) {
   try {
-    const installed = await invoke<boolean>("check_java_installed");
-    setJavaInstalled(installed);
-    return installed;
+    const status = await invoke<JavaStatus>("check_java_installed", {
+      version_id: versionId ?? selectedVersion(),
+    });
+    setJavaStatus(status);
+    setJavaInstalled(status.installed);
+    return status.installed;
   } catch {
+    setJavaStatus(null);
     setJavaInstalled(false);
     return false;
   }
@@ -390,12 +454,13 @@ export async function launchVersion(versionId: string) {
     return;
   }
 
-  const hasJava = await checkJava();
+  const hasJava = await checkJava(versionId);
   if (!hasJava) {
+    const required = javaStatus()?.required_major;
     setError(
-      "Java 21 or newer was not found. Install Java and make sure `java` is available on your PATH, then try again.",
+      `Java ${required ?? 25} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required ?? 25} and make sure \`java\` is on your PATH, then try again.`,
     );
-    showToast("Java is required to launch Minecraft.", "error");
+    showToast("A compatible Java runtime is required to launch this version.", "error");
     return;
   }
 

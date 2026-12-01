@@ -67,11 +67,13 @@ function InstallDialog() {
                   <Info size={26} />
                 </div>
                 <h3 class="install-state-title">The installation didn’t finish</h3>
-                <p class="install-state-text install-state-text--error">{installError()}</p>
-                <p class="install-state-text">
-                  Check your internet connection and try again. Files that already downloaded will
-                  be reused.
+                <p class="install-state-text install-state-text--error">
+                  {installError()?.summary}
                 </p>
+                <details class="install-details">
+                  <summary>Technical details</summary>
+                  <pre>{installError()?.details}</pre>
+                </details>
                 <div class="modal-actions">
                   <button type="button" class="btn btn--ghost" onClick={closeInstallDialog}>
                     Close
@@ -96,8 +98,8 @@ function InstallDialog() {
                   </div>
 
                   <p class="install-state-text">
-                    This version isn’t installed yet. Installing downloads the game client,
-                    libraries, and assets from Mojang’s servers.
+                    This version is not installed yet. FlintLauncher will download the game client,
+                    libraries, and assets directly from Mojang.
                   </p>
 
                   <ul class="install-list">
@@ -116,7 +118,7 @@ function InstallDialog() {
                     <Download size={16} />
                     <span>
                       Nothing is downloaded until you press <strong>Download &amp; install</strong>.
-                      This can be a few hundred megabytes.
+                      Expect a few hundred megabytes.
                     </span>
                   </div>
 

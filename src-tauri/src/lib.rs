@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -15,6 +16,9 @@ use uuid::Uuid;
 
 const VERSION_MANIFEST_URL: &str = "https://launchermeta.mojang.com/mc/game/version_manifest.json";
 const MC_DIR_ENV_VAR: &str = "MC_LAUNCHER_DIR";
+/// Fallback for versions that do not publish a `javaVersion` block. Modern
+/// Minecraft (26.3) declares Java 25 in its metadata.
+const DEFAULT_JAVA_MAJOR: u32 = 25;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -60,6 +64,15 @@ pub struct VersionDetail {
     pub assets: String,
     pub downloads: Downloads,
     pub arguments: Option<GameArguments>,
+    #[serde(rename = "javaVersion")]
+    pub java_version: Option<JavaVersion>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct JavaVersion {
+    pub component: Option<String>,
+    #[serde(rename = "majorVersion")]
+    pub major_version: Option<u32>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -78,8 +91,8 @@ pub struct Library {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct LibraryDownloads {
-    pub artifact: Option<Download>,
-    pub classifiers: Option<HashMap<String, Download>>,
+    pub artifact: Option<LibraryDownload>,
+    pub classifiers: Option<HashMap<String, LibraryDownload>>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -97,9 +110,21 @@ pub struct LibraryRuleOs {
     pub version: Option<String>,
 }
 
+/// A library file. Unlike the top-level client/server downloads, library
+/// artifacts include the path where the file belongs inside `libraries/`.
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct Download {
+pub struct LibraryDownload {
     pub path: String,
+    pub url: String,
+    pub size: u64,
+    pub sha1: String,
+}
+
+/// The top-level `downloads.client` / `downloads.server` objects published by
+/// Mojang do not contain a `path` field. Keeping this type separate prevents a
+/// missing `path` from rejecting otherwise valid version metadata.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct VersionDownload {
     pub url: String,
     pub size: u64,
     pub sha1: String,
@@ -117,8 +142,8 @@ pub struct AssetIndex {
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Downloads {
-    pub client: Option<Download>,
-    pub server: Option<Download>,
+    pub client: Option<VersionDownload>,
+    pub server: Option<VersionDownload>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -193,7 +218,13 @@ impl AppState {
             profiles: RwLock::new(Vec::new()),
             game_dir: RwLock::new(game_dir),
             http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(30))
+                // A whole-request timeout of 30s is too short for a client jar
+                // on a slow connection. Keep the connect timeout short so dead
+                // endpoints fail quickly, and allow large files to finish.
+                .connect_timeout(std::time::Duration::from_secs(15))
+                // A client jar can take a long time on a slow connection. A
+                // one-hour cap still prevents truly stuck requests.
+                .timeout(std::time::Duration::from_secs(3600))
                 .user_agent(concat!("FlintLauncher/", env!("CARGO_PKG_VERSION")))
                 .build()?,
         })
@@ -502,35 +533,61 @@ async fn launch_game(
     let natives_dir = version_dir.join("natives");
     fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
 
-    // Build the classpath from the client jar + every applicable library.
+    // Build the classpath from the client jar and every applicable library.
+    // Native jars stay on the classpath so LWJGL and Netty can extract their
+    // own shared libraries, and they are also pre-extracted into the folders
+    // named by the version's JVM arguments.
     let mut classpath_entries: Vec<String> = vec![client_jar.to_string_lossy().to_string()];
+    let mut native_jars: Vec<(PathBuf, &'static str)> = Vec::new();
+    let mut missing_files: Vec<String> = Vec::new();
     for lib in &detail.libraries {
-        if !should_apply_library(lib) {
+        if !library_applies(lib) {
             continue;
         }
-        if let Some(art) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
-            let p = lib_dir.join(&art.path);
-            if p.exists() {
-                classpath_entries.push(p.to_string_lossy().to_string());
+
+        if let Some(artifact) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
+            let path = lib_dir.join(&artifact.path);
+            if path.exists() {
+                classpath_entries.push(path.to_string_lossy().to_string());
+                if maven_classifier(lib).is_some() {
+                    native_jars.push((path, native_category(lib)));
+                }
+            } else {
+                missing_files.push(artifact.path.clone());
             }
         }
-        if let Some(natives) = &lib.natives {
-            let native_key = platform_native_key();
-            if let Some(native_name) = natives.get(&native_key) {
-                if let Some(native_dl) = lib
-                    .downloads
-                    .as_ref()
-                    .and_then(|d| d.classifiers.as_ref())
-                    .and_then(|c| c.get(native_name))
-                {
-                    let native_path = lib_dir.join(&native_dl.path);
-                    if native_path.exists() {
-                        classpath_entries.push(native_path.to_string_lossy().to_string());
-                    }
-                }
+
+        if let Some(native_download) = old_native_classifier(lib) {
+            let path = lib_dir.join(&native_download.path);
+            if path.exists() {
+                classpath_entries.push(path.to_string_lossy().to_string());
+                // Older metadata expects every native at the root of
+                // `${natives_directory}`.
+                native_jars.push((path, ""));
+            } else {
+                missing_files.push(native_download.path.clone());
             }
         }
     }
+
+    if !missing_files.is_empty() {
+        return Err(format!(
+            "Minecraft {} is missing {} required file(s). The installation is incomplete; open Installations and reinstall it.",
+            request.version_id,
+            missing_files.len()
+        ));
+    }
+
+    let native_subdirs = jvm_uses_native_subdirs(&detail);
+    for (jar, category) in &native_jars {
+        let destination = if native_subdirs && !category.is_empty() {
+            natives_dir.join(category)
+        } else {
+            natives_dir.clone()
+        };
+        extract_natives(jar, &destination)?;
+    }
+
     let separator = if cfg!(target_os = "windows") {
         ";"
     } else {
@@ -612,6 +669,29 @@ async fn launch_game(
     args.push(detail.main_class.clone());
     args.extend(game_args);
 
+    // Enforce the runtime the game was built for even if the frontend check
+    // was skipped. Old manifests have no `javaVersion` block and use Java 8.
+    let required_java = detail
+        .java_version
+        .as_ref()
+        .and_then(|version| version.major_version)
+        .unwrap_or(8);
+    match detect_java_major() {
+        Some(detected) if detected < required_java => {
+            return Err(format!(
+                "Minecraft {} needs Java {} or newer, but Java {} was found on your PATH. Install Java {} and try again.",
+                request.version_id, required_java, detected, required_java
+            ));
+        }
+        None => {
+            return Err(format!(
+                "Minecraft {} needs Java {} or newer, but `java` was not found on your PATH. Install Java {} and try again.",
+                request.version_id, required_java, required_java
+            ));
+        }
+        _ => {}
+    }
+
     // Actually start the game (previous version only printed the command).
     let mut command = Command::new("java");
     command.args(&args).current_dir(&game_dir_path);
@@ -622,8 +702,8 @@ async fn launch_game(
     }
     let child = command.spawn().map_err(|e| {
         format!(
-            "Could not start Java ({}). Install Java 21+ and make sure `java` is on your PATH.",
-            e
+            "Could not start Java ({}). Install Java {} or newer and make sure `java` is on your PATH.",
+            e, required_java
         )
     })?;
 
@@ -664,20 +744,61 @@ fn java_major_version(output: &str) -> Option<u32> {
     None
 }
 
-#[tauri::command(rename_all = "snake_case")]
-async fn check_java_installed() -> Result<bool, String> {
-    // Modern Minecraft (1.20.5+) needs Java 21 or newer, so a successful
-    // `java -version` is not enough: parse the major version too.
-    let output = match Command::new("java").arg("-version").output() {
-        Ok(output) => output,
-        Err(_) => return Ok(false),
-    };
+fn detect_java_major() -> Option<u32> {
+    let output = Command::new("java").arg("-version").output().ok()?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(java_major_version(&text).is_some_and(|major| major >= 21))
+    java_major_version(&text)
+}
+
+/// Each version declares the Java runtime it needs. 26.3, for example, uses
+/// class file version 69 and requires Java 25; a successful `java -version`
+/// for Java 21 is not enough. Older manifests without a `javaVersion` block
+/// are assumed to use Java 8.
+fn required_java_major(game_dir: &Path, version_id: &str) -> u32 {
+    let json_path = versions_dir(game_dir)
+        .join(version_id)
+        .join(format!("{}.json", version_id));
+    let Ok(raw) = fs::read_to_string(json_path) else {
+        return DEFAULT_JAVA_MAJOR;
+    };
+    let Ok(detail) = serde_json::from_str::<VersionDetail>(&raw) else {
+        return DEFAULT_JAVA_MAJOR;
+    };
+    detail
+        .java_version
+        .and_then(|version| version.major_version)
+        .unwrap_or(8)
+}
+
+#[derive(Debug, Serialize)]
+pub struct JavaStatus {
+    pub installed: bool,
+    pub detected_major: Option<u32>,
+    pub required_major: u32,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn check_java_installed(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: Option<String>,
+) -> Result<JavaStatus, String> {
+    let required = match version_id {
+        Some(id) => {
+            let game_dir = state.game_dir.read().await.clone();
+            required_java_major(&game_dir, &id)
+        }
+        None => DEFAULT_JAVA_MAJOR,
+    };
+    let detected = detect_java_major();
+    Ok(JavaStatus {
+        installed: detected.is_some_and(|major| major >= required),
+        detected_major: detected,
+        required_major: required,
+    })
 }
 
 // -----------------------------------------------------------------------------
@@ -709,19 +830,13 @@ fn current_arch() -> &'static str {
     }
 }
 
-fn rule_os_matches(os: &LibraryRuleOs) -> bool {
-    let name_ok = os
-        .name
-        .as_deref()
-        .map_or(true, |name| name == current_os_name());
-    let arch_ok = os
-        .arch
-        .as_deref()
-        .map_or(true, |arch| arch == current_arch());
+fn rule_os_matches_for(os: &LibraryRuleOs, os_name: &str, arch: &str) -> bool {
+    let name_ok = os.name.as_deref().map_or(true, |name| name == os_name);
+    let arch_ok = os.arch.as_deref().map_or(true, |value| value == arch);
     name_ok && arch_ok
 }
 
-fn should_apply_library(lib: &Library) -> bool {
+fn should_apply_library_for(lib: &Library, os_name: &str, arch: &str) -> bool {
     let Some(rules) = &lib.rules else {
         return true;
     };
@@ -729,7 +844,10 @@ fn should_apply_library(lib: &Library) -> bool {
     let has_allow = rules.iter().any(|r| r.action == "allow");
     let mut allow = !has_allow;
     for rule in rules {
-        let os_match = rule.os.as_ref().map_or(true, rule_os_matches);
+        let os_match = rule
+            .os
+            .as_ref()
+            .map_or(true, |os| rule_os_matches_for(os, os_name, arch));
         if os_match {
             match rule.action.as_str() {
                 "allow" => allow = true,
@@ -739,6 +857,159 @@ fn should_apply_library(lib: &Library) -> bool {
         }
     }
     allow
+}
+
+/// Returns true when a library should be installed and launched on this
+/// machine. OS rules decide the platform; classifier suffixes decide the CPU.
+/// Netty, for example, publishes both `linux-x86_64` and `linux-aarch_64`
+/// artifacts with only an OS rule, so the Maven classifier has to be checked
+/// separately.
+fn library_applies(lib: &Library) -> bool {
+    library_applies_for(lib, current_os_name(), current_arch())
+}
+
+fn library_applies_for(lib: &Library, os_name: &str, arch: &str) -> bool {
+    if !should_apply_library_for(lib, os_name, arch) {
+        return false;
+    }
+    match maven_classifier(lib) {
+        Some(classifier) if classifier.starts_with("natives-") => {
+            native_classifier_allowed_for(classifier, os_name, arch)
+        }
+        Some(classifier) => classifier_arch_allowed_for(classifier, os_name, arch),
+        None => true,
+    }
+}
+
+/// The fourth Maven coordinate part is the classifier, if one is present.
+/// The names look like `group:artifact:version[:classifier]`.
+fn maven_classifier(lib: &Library) -> Option<&str> {
+    let mut parts = lib.name.split(':');
+    let _group = parts.next()?;
+    let _artifact = parts.next()?;
+    let _version = parts.next()?;
+    parts.next().filter(|classifier| !classifier.is_empty())
+}
+
+/// Modern version metadata (1.19+) lists native libraries as ordinary
+/// artifacts whose Maven classifier is `natives-*`, for example
+/// `org.lwjgl:lwjgl:3.4.3:natives-linux`.
+fn native_classifier_allowed_for(classifier: &str, os_name: &str, arch: &str) -> bool {
+    match os_name {
+        "linux" => {
+            classifier == "natives-linux"
+                || (arch == "arm64" && classifier == "natives-linux-arm64")
+        }
+        "windows" => {
+            classifier == "natives-windows"
+                || (arch == "arm64" && classifier == "natives-windows-arm64")
+        }
+        "osx" => {
+            if arch == "arm64" {
+                classifier == "natives-macos-arm64"
+            } else {
+                classifier == "natives-macos"
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Netty publishes native transports with classifiers such as
+/// `linux-x86_64`, `linux-aarch_64`, `osx-x86_64` and `osx-aarch_64`.
+/// Mojang metadata does not attach architecture rules to them, so pick the
+/// one that matches the running process.
+fn classifier_arch_allowed_for(classifier: &str, os_name: &str, arch: &str) -> bool {
+    let classifier = classifier.to_ascii_lowercase();
+    let os_in_classifier = if classifier.starts_with("linux") {
+        "linux"
+    } else if classifier.starts_with("osx") || classifier.starts_with("macos") {
+        "osx"
+    } else if classifier.starts_with("windows") || classifier.starts_with("win") {
+        "windows"
+    } else {
+        return true;
+    };
+
+    let arch_in_classifier = if classifier.contains("x86_64") || classifier.contains("amd64") {
+        "x86_64"
+    } else if classifier.contains("aarch_64")
+        || classifier.contains("aarch64")
+        || classifier.contains("arm64")
+    {
+        "arm64"
+    } else if classifier.ends_with("-x86") || classifier.ends_with("_x86") {
+        "x86"
+    } else {
+        return true;
+    };
+
+    os_in_classifier == os_name && arch_in_classifier == arch
+}
+
+/// Native libraries are unpacked into separate folders because the JVM
+/// arguments in modern versions point at `${natives_directory}/java`,
+/// `/jna`, `/lwjgl` and `/netty` rather than the natives root.
+fn native_category(lib: &Library) -> &'static str {
+    let group = lib.name.split(':').next().unwrap_or_default();
+    if group.starts_with("org.lwjgl") {
+        "lwjgl"
+    } else if group.starts_with("io.netty") {
+        "netty"
+    } else if group.starts_with("net.java.dev.jna") {
+        "jna"
+    } else {
+        "java"
+    }
+}
+
+/// Older metadata stores native classifiers in a `natives` map instead of
+/// naming them as Maven classifiers.
+fn old_native_classifier(lib: &Library) -> Option<&LibraryDownload> {
+    let key = platform_native_key();
+    let native_name = lib.natives.as_ref()?.get(&key)?;
+    lib.downloads
+        .as_ref()?
+        .classifiers
+        .as_ref()?
+        .get(native_name)
+}
+
+fn extract_natives(jar: &Path, dest: &Path) -> Result<(), String> {
+    let file = fs::File::open(jar)
+        .map_err(|e| format!("Could not open native library {}: {}", jar.display(), e))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| format!("Could not read native library {}: {}", jar.display(), e))?;
+
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|e| format!("Could not read native library {}: {}", jar.display(), e))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
+        let relative = relative.to_path_buf();
+        if relative
+            .components()
+            .next()
+            .is_some_and(|part| part.as_os_str() == "META-INF")
+        {
+            continue;
+        }
+
+        let output = dest.join(relative);
+        if let Some(parent) = output.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut output_file = fs::File::create(&output)
+            .map_err(|e| format!("Could not extract {}: {}", output.display(), e))?;
+        std::io::copy(&mut entry, &mut output_file)
+            .map_err(|e| format!("Could not extract {}: {}", output.display(), e))?;
+    }
+    Ok(())
 }
 
 fn json_rule_matches(rule: &Value) -> bool {
@@ -806,6 +1077,17 @@ fn collect_arg_values(args: &[Value], out: &mut Vec<String>) {
     }
 }
 
+fn jvm_uses_native_subdirs(detail: &VersionDetail) -> bool {
+    let Some(arguments) = &detail.arguments else {
+        return false;
+    };
+    let mut values = Vec::new();
+    collect_arg_values(&arguments.jvm, &mut values);
+    values
+        .iter()
+        .any(|arg| arg.contains("${natives_directory}/"))
+}
+
 fn substitute_tokens(input: &str, vars: &HashMap<&str, String>) -> String {
     let mut out = input.to_string();
     for (key, value) in vars {
@@ -833,24 +1115,107 @@ fn platform_native_key() -> String {
 // Download + install a version (libraries, assets, client jar)
 // -----------------------------------------------------------------------------
 
-async fn download_file(client: &reqwest::Client, url: &str, dest: &Path) -> Result<(), String> {
-    if let Some(p) = dest.parent() {
-        fs::create_dir_all(p).map_err(|e| e.to_string())?;
+async fn download_file(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    expected_size: Option<u64>,
+    expected_sha1: Option<&str>,
+) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    // Skip if already downloaded
-    if dest.exists() {
-        return Ok(());
+
+    // Reuse a complete file from an earlier attempt. A zero-byte or
+    // wrong-sized file is treated as a failed download and replaced.
+    if let Ok(metadata) = fs::metadata(dest) {
+        if metadata.is_file()
+            && metadata.len() > 0
+            && expected_size.is_none_or(|size| metadata.len() == size)
+        {
+            return Ok(());
+        }
     }
-    let bytes = client
+
+    // Write to a sibling temporary file and rename it into place, so an
+    // interrupted download can never be mistaken for a finished file. Stream
+    // the response instead of buffering it: a client jar should not have to
+    // fit in memory, and a slow connection must not hit a short body timeout.
+    let file_name = dest
+        .file_name()
+        .ok_or_else(|| format!("Invalid destination path: {}", dest.display()))?;
+    let mut temp_name = file_name.to_os_string();
+    temp_name.push(".part");
+    let temp_path = dest.with_file_name(temp_name);
+
+    let mut response = client
         .get(url)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .bytes()
-        .await
-        .map_err(|e| e.to_string())?;
-    fs::write(dest, bytes).map_err(|e| e.to_string())?;
-    Ok(())
+        .map_err(|e| format!("Download failed for {}: {}", url, e))?
+        .error_for_status()
+        .map_err(|e| format!("Download failed for {}: {}", url, e))?;
+
+    let mut output = fs::File::create(&temp_path).map_err(|e| e.to_string())?;
+    let result = async {
+        use sha1::{Digest, Sha1};
+
+        let mut hasher = Sha1::new();
+        let mut downloaded: u64 = 0;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| format!("Download failed for {}: {}", url, e))?
+        {
+            output
+                .write_all(&chunk)
+                .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
+            hasher.update(&chunk);
+            downloaded += chunk.len() as u64;
+            if expected_size.is_some_and(|size| downloaded > size) {
+                return Err(format!(
+                    "Downloaded file is larger than expected (limit {} bytes).",
+                    expected_size.unwrap_or_default()
+                ));
+            }
+        }
+        output.flush().map_err(|e| e.to_string())?;
+        drop(output);
+
+        if let Some(size) = expected_size {
+            if downloaded != size {
+                return Err(format!(
+                    "Downloaded file has the wrong size (expected {} bytes, got {}).",
+                    size, downloaded
+                ));
+            }
+        }
+        if let Some(expected) = expected_sha1 {
+            let actual: String = hasher
+                .finalize()
+                .iter()
+                .map(|byte| format!("{:02x}", byte))
+                .collect();
+            if !actual.eq_ignore_ascii_case(expected) {
+                return Err(format!(
+                    "Downloaded file failed its integrity check (expected SHA-1 {}, got {}).",
+                    expected, actual
+                ));
+            }
+        }
+
+        if dest.exists() {
+            fs::remove_file(dest).map_err(|e| e.to_string())?;
+        }
+        fs::rename(&temp_path, dest).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    .await;
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
 }
 
 fn emit_install(app: &tauri::AppHandle, stage: &str, message: String, current: u64, total: u64) {
@@ -888,22 +1253,29 @@ async fn install_version(
         1,
     );
 
-    // 1. Fetch + store the raw version JSON
+    // 1. Fetch and validate the raw version JSON before writing anything.
     let manifest_text = http
         .get(VERSION_MANIFEST_URL)
         .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not reach Mojang's version service: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Mojang's version service returned an error: {}", e))?
         .text()
         .await
-        .map_err(|e| e.to_string())?;
-    let manifest: VersionManifest =
-        serde_json::from_str(&manifest_text).map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Could not read Mojang's version list: {}", e))?;
+    let manifest: VersionManifest = serde_json::from_str(&manifest_text)
+        .map_err(|e| format!("Mojang's version list could not be parsed: {}", e))?;
     let entry = manifest
         .versions
         .iter()
         .find(|v| v.id == version_id)
-        .ok_or_else(|| format!("Version {} not found", version_id))?;
+        .ok_or_else(|| {
+            format!(
+                "Minecraft {} was not found in Mojang's version list.",
+                version_id
+            )
+        })?;
 
     let ver_dir = versions_dir(&game_dir).join(&version_id);
     fs::create_dir_all(&ver_dir).map_err(|e| e.to_string())?;
@@ -919,105 +1291,157 @@ async fn install_version(
         .get(&entry.url)
         .send()
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Could not download version metadata: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Mojang's metadata server returned an error: {}", e))?
         .text()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("Could not read version metadata: {}", e))?;
+
+    let detail: VersionDetail = serde_json::from_str(&raw_json)
+        .map_err(|e| format!("Mojang's version metadata could not be parsed: {}", e))?;
     fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
         .map_err(|e| e.to_string())?;
 
-    let detail: VersionDetail = serde_json::from_str(&raw_json).map_err(|e| e.to_string())?;
+    let client = detail
+        .downloads
+        .client
+        .as_ref()
+        .ok_or_else(|| "This version does not include a game client download.".to_string())?;
 
-    // 2. Asset index first (we need it to know how many files to download).
+    // 2. Asset index first, so we know how many files the install needs.
     let assets = assets_dir(&game_dir);
     let idx_dir = assets.join("indexes");
     fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
     let idx_path = idx_dir.join(format!("{}.json", detail.asset_index.id));
     emit_install(&app, "assets", "Downloading asset index…".to_string(), 0, 1);
-    download_file(&http, &detail.asset_index.url, &idx_path).await?;
+    download_file(
+        &http,
+        &detail.asset_index.url,
+        &idx_path,
+        Some(detail.asset_index.size),
+        Some(&detail.asset_index.sha1),
+    )
+    .await?;
 
-    let mut asset_objects: Vec<(String, String)> = Vec::new(); // (hash, relative path)
-    if let Ok(idx_text) = fs::read_to_string(&idx_path) {
-        if let Ok(idx_json) = serde_json::from_str::<serde_json::Value>(&idx_text) {
-            if let Some(objects) = idx_json.get("objects").and_then(|o| o.as_object()) {
-                for (_name, obj) in objects {
-                    if let Some(hash) = obj.get("hash").and_then(|h| h.as_str()) {
-                        let prefix = &hash[..2.min(hash.len())];
-                        asset_objects.push((hash.to_string(), prefix.to_string()));
-                    }
-                }
-            }
+    let idx_text = fs::read_to_string(&idx_path)
+        .map_err(|e| format!("Could not read the asset index: {}", e))?;
+    let idx_json: Value = serde_json::from_str(&idx_text)
+        .map_err(|e| format!("The asset index could not be parsed: {}", e))?;
+    let objects = idx_json
+        .get("objects")
+        .and_then(|value| value.as_object())
+        .ok_or_else(|| "The asset index does not contain an object list.".to_string())?;
+
+    // Asset hashes repeat when two names point at the same file, so download
+    // each object only once.
+    let mut asset_objects: Vec<(String, String, u64)> = Vec::new(); // (hash, prefix, size)
+    let mut seen_assets = HashSet::new();
+    for (_name, object) in objects {
+        let Some(hash) = object.get("hash").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if !seen_assets.insert(hash.to_string()) {
+            continue;
         }
+        let prefix = hash.get(..2).unwrap_or(hash).to_string();
+        let size = object
+            .get("size")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        asset_objects.push((hash.to_string(), prefix, size));
     }
 
     // 3. Compute total work: client + libraries/natives + asset index + assets.
     let libraries: Vec<&Library> = detail
         .libraries
         .iter()
-        .filter(|lib| should_apply_library(lib))
+        .filter(|lib| library_applies(lib))
         .collect();
     let mut total: u64 = 2; // client jar + asset index
     for lib in &libraries {
         if lib
             .downloads
             .as_ref()
-            .and_then(|d| d.artifact.as_ref())
+            .and_then(|downloads| downloads.artifact.as_ref())
             .is_some()
         {
             total += 1;
         }
-        if let Some(natives) = &lib.natives {
-            if let Some(native_name) = natives.get(&platform_native_key()) {
-                if lib
-                    .downloads
-                    .as_ref()
-                    .and_then(|d| d.classifiers.as_ref())
-                    .and_then(|c| c.get(native_name))
-                    .is_some()
-                {
-                    total += 1;
-                }
-            }
+        if old_native_classifier(lib).is_some() {
+            total += 1;
         }
     }
     total += asset_objects.len() as u64;
-    let mut done: u64 = 1; // asset index already downloaded
+    let mut done: u64 = 1; // the asset index is already downloaded
 
     // 4. Client JAR
-    if let Some(client) = &detail.downloads.client {
-        emit_install(
-            &app,
-            "client",
-            "Downloading Minecraft client…".to_string(),
-            done,
-            total,
-        );
-        let jar = ver_dir.join(format!("{}.jar", version_id));
-        download_file(&http, &client.url, &jar).await?;
-    }
+    emit_install(
+        &app,
+        "client",
+        "Downloading Minecraft client…".to_string(),
+        done,
+        total,
+    );
+    let jar = ver_dir.join(format!("{}.jar", version_id));
+    download_file(
+        &http,
+        &client.url,
+        &jar,
+        Some(client.size),
+        Some(&client.sha1),
+    )
+    .await?;
     done += 1;
 
-    // 5. Libraries (+ natives classifier jars)
+    // 5. Libraries, including native libraries for this OS and CPU.
     let lib_dir = libraries_dir(&game_dir);
+    let natives_dir = ver_dir.join("natives");
+    fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
+    let native_subdirs = jvm_uses_native_subdirs(&detail);
+
     for (index, lib) in libraries.iter().enumerate() {
-        if let Some(downloads) = &lib.downloads {
-            if let Some(art) = &downloads.artifact {
-                download_file(&http, &art.url, &lib_dir.join(&art.path)).await?;
-                done += 1;
+        if let Some(artifact) = lib
+            .downloads
+            .as_ref()
+            .and_then(|downloads| downloads.artifact.as_ref())
+        {
+            let destination = lib_dir.join(&artifact.path);
+            download_file(
+                &http,
+                &artifact.url,
+                &destination,
+                Some(artifact.size),
+                Some(&artifact.sha1),
+            )
+            .await?;
+            if maven_classifier(lib).is_some() {
+                let extract_to = if native_subdirs {
+                    natives_dir.join(native_category(lib))
+                } else {
+                    natives_dir.clone()
+                };
+                extract_natives(&destination, &extract_to)?;
             }
-            // natives classifier
-            if let Some(natives) = &lib.natives {
-                let key = platform_native_key();
-                if let Some(native_name) = natives.get(&key) {
-                    if let Some(classifiers) = &downloads.classifiers {
-                        if let Some(nat) = classifiers.get(native_name) {
-                            download_file(&http, &nat.url, &lib_dir.join(&nat.path)).await?;
-                            done += 1;
-                        }
-                    }
-                }
-            }
+            done += 1;
         }
+
+        // Older metadata stores natives in a separate classifier map. Those
+        // versions expect the files at the root of the natives folder.
+        if let Some(native_download) = old_native_classifier(lib) {
+            let destination = lib_dir.join(&native_download.path);
+            download_file(
+                &http,
+                &native_download.url,
+                &destination,
+                Some(native_download.size),
+                Some(&native_download.sha1),
+            )
+            .await?;
+            extract_natives(&destination, &natives_dir)?;
+            done += 1;
+        }
+
         if index % 4 == 0 || index + 1 == libraries.len() {
             emit_install(
                 &app,
@@ -1029,17 +1453,17 @@ async fn install_version(
         }
     }
 
-    // 6. Download individual assets
+    // 6. Download individual assets. A single missing sound or language file
+    // is not fatal, so transient failures are retried on the next install.
     let obj_root = assets.join("objects");
-    for (index, (hash, prefix)) in asset_objects.iter().enumerate() {
-        let dest = obj_root.join(prefix).join(hash);
-        if !dest.exists() {
+    for (index, (hash, prefix, size)) in asset_objects.iter().enumerate() {
+        let destination = obj_root.join(prefix).join(hash);
+        if !destination.exists() {
             let url = format!(
                 "https://resources.download.minecraft.net/{}/{}",
                 prefix, hash
             );
-            // best-effort; don't fail the whole install on a single asset
-            let _ = download_file(&http, &url, &dest).await;
+            let _ = download_file(&http, &url, &destination, Some(*size), Some(hash)).await;
         }
         done += 1;
         if index % 25 == 0 || index + 1 == asset_objects.len() {
@@ -1097,7 +1521,201 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::java_major_version;
+    use super::{
+        VersionDetail, classifier_arch_allowed_for, java_major_version, library_applies_for,
+        native_category, native_classifier_allowed_for,
+    };
+
+    #[test]
+    fn parses_version_metadata_without_client_download_paths() {
+        // Mojang's top-level client/server downloads only have url, size and
+        // sha1. A required `path` here used to reject every modern version.
+        let raw = r#"{
+            "id": "26.3",
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "libraries": [],
+            "assetIndex": {
+                "id": "26",
+                "sha1": "0123456789abcdef0123456789abcdef01234567",
+                "size": 123,
+                "totalSize": 456,
+                "url": "https://example.invalid/assets.json"
+            },
+            "assets": "26",
+            "downloads": {
+                "client": {
+                    "sha1": "abcdef0123456789abcdef0123456789abcdef01",
+                    "size": 123456,
+                    "url": "https://example.invalid/client.jar"
+                },
+                "server": {
+                    "sha1": "fedcba9876543210fedcba9876543210fedcba98",
+                    "size": 654321,
+                    "url": "https://example.invalid/server.jar"
+                }
+            }
+        }"#;
+
+        let detail: VersionDetail =
+            serde_json::from_str(raw).expect("modern version metadata should parse");
+        let client = detail.downloads.client.expect("client download");
+        assert_eq!(client.size, 123456);
+        assert!(client.url.ends_with("client.jar"));
+        assert!(detail.downloads.server.is_some());
+    }
+
+    #[test]
+    fn parses_real_26_3_metadata() {
+        let raw = include_str!("../tests/fixtures/26.3.json");
+        let detail: VersionDetail =
+            serde_json::from_str(raw).expect("real Mojang metadata should parse");
+        assert_eq!(detail.id, "26.3");
+        assert!(detail.downloads.client.is_some());
+        assert!(detail.libraries.len() > 100);
+    }
+
+    #[test]
+    fn selects_native_classifiers_for_the_host_platform() {
+        assert!(native_classifier_allowed_for(
+            "natives-linux",
+            "linux",
+            "x86_64"
+        ));
+        assert!(native_classifier_allowed_for(
+            "natives-linux-arm64",
+            "linux",
+            "arm64"
+        ));
+        assert!(!native_classifier_allowed_for(
+            "natives-linux-arm64",
+            "linux",
+            "x86_64"
+        ));
+        assert!(!native_classifier_allowed_for(
+            "natives-windows",
+            "linux",
+            "x86_64"
+        ));
+
+        assert!(native_classifier_allowed_for(
+            "natives-macos",
+            "osx",
+            "x86_64"
+        ));
+        assert!(!native_classifier_allowed_for(
+            "natives-macos",
+            "osx",
+            "arm64"
+        ));
+        assert!(native_classifier_allowed_for(
+            "natives-macos-arm64",
+            "osx",
+            "arm64"
+        ));
+
+        assert!(native_classifier_allowed_for(
+            "natives-windows-arm64",
+            "windows",
+            "arm64"
+        ));
+        assert!(!native_classifier_allowed_for(
+            "natives-windows-arm64",
+            "windows",
+            "x86_64"
+        ));
+    }
+
+    #[test]
+    fn selects_architecture_specific_netty_transports() {
+        assert!(classifier_arch_allowed_for(
+            "linux-x86_64",
+            "linux",
+            "x86_64"
+        ));
+        assert!(!classifier_arch_allowed_for(
+            "linux-aarch_64",
+            "linux",
+            "x86_64"
+        ));
+        assert!(classifier_arch_allowed_for(
+            "linux-aarch_64",
+            "linux",
+            "arm64"
+        ));
+        assert!(classifier_arch_allowed_for("osx-aarch_64", "osx", "arm64"));
+        assert!(!classifier_arch_allowed_for("osx-x86_64", "osx", "arm64"));
+        assert!(!classifier_arch_allowed_for(
+            "win-x86_64",
+            "linux",
+            "x86_64"
+        ));
+        // Unknown classifiers are not architecture filters.
+        assert!(classifier_arch_allowed_for(
+            "something-else",
+            "linux",
+            "x86_64"
+        ));
+    }
+
+    #[test]
+    fn real_26_3_metadata_selects_one_netty_transport() {
+        let raw = include_str!("../tests/fixtures/26.3.json");
+        let detail: VersionDetail =
+            serde_json::from_str(raw).expect("real Mojang metadata should parse");
+        let selected: Vec<&str> = detail
+            .libraries
+            .iter()
+            .filter(|lib| {
+                lib.name
+                    .starts_with("io.netty:netty-transport-native-epoll")
+            })
+            .filter(|lib| library_applies_for(lib, "linux", "x86_64"))
+            .map(|lib| lib.name.as_str())
+            .collect();
+        assert_eq!(
+            selected,
+            vec!["io.netty:netty-transport-native-epoll:4.2.16.Final:linux-x86_64"]
+        );
+    }
+
+    #[test]
+    fn real_26_3_metadata_selects_only_linux_natives() {
+        let raw = include_str!("../tests/fixtures/26.3.json");
+        let detail: VersionDetail =
+            serde_json::from_str(raw).expect("real Mojang metadata should parse");
+        let selected: Vec<&str> = detail
+            .libraries
+            .iter()
+            .filter(|lib| lib.name.contains(":natives-"))
+            .filter(|lib| library_applies_for(lib, "linux", "x86_64"))
+            .map(|lib| lib.name.as_str())
+            .collect();
+        assert!(!selected.is_empty());
+        assert!(selected.iter().all(|name| name.ends_with(":natives-linux")));
+    }
+
+    #[test]
+    fn native_categories_match_modern_jvm_argument_folders() {
+        let raw = include_str!("../tests/fixtures/26.3.json");
+        let detail: VersionDetail =
+            serde_json::from_str(raw).expect("real Mojang metadata should parse");
+        let find = |prefix: &str| {
+            detail
+                .libraries
+                .iter()
+                .find(|lib| lib.name.starts_with(prefix))
+                .expect("fixture library")
+        };
+
+        assert_eq!(native_category(find("org.lwjgl:lwjgl:3.4.3")), "lwjgl");
+        assert_eq!(
+            native_category(find("io.netty:netty-transport-native-epoll")),
+            "netty"
+        );
+        assert_eq!(native_category(find("net.java.dev.jna:jna")), "jna");
+        assert_eq!(native_category(find("com.mojang:jtracy")), "java");
+    }
 
     #[test]
     fn parses_modern_java_versions() {

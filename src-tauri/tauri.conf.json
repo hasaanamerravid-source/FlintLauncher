@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Minecraft Launcher",
-  "version": "1.0.1",
-  "identifier": "com.rha.minecraft-launcher",
+  "productName": "FlintLauncher",
+  "version": "1.0.2",
+  "identifier": "com.flintlauncher.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Minecraft Launcher",
+        "title": "FlintLauncher",
         "width": 1280,
         "height": 720,
         "resizable": true,
@@ -28,6 +28,13 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "FlintLauncher",
+    "homepage": "https://github.com/hasaanamerravid-source/FlintLauncher",
+    "copyright": "Copyright © 2026 FlintLauncher contributors",
+    "category": "Game",
+    "shortDescription": "An offline-first Minecraft: Java Edition launcher.",
+    "longDescription": "FlintLauncher is an unofficial Minecraft: Java Edition launcher with offline profiles, explicit downloads, and signed self-updates. It is not affiliated with Mojang Studios or Microsoft.",
+    "license": "MIT",
     "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",

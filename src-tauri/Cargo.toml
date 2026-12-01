@@ -1,12 +1,14 @@
 [package]
-name = "minecraft-launcher"
-version = "1.0.1"
-description = "Minecraft Java Edition Launcher (1:1 clone) with offline support"
-authors = ["rha"]
+name = "flintlauncher"
+version = "1.0.2"
+description = "An offline-first Minecraft: Java Edition launcher."
+authors = ["FlintLauncher contributors"]
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/hasaanamerravid-source/FlintLauncher"
 
 [lib]
-name = "minecraft_launcher_lib"
+name = "flintlauncher_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -22,6 +24,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 tokio = { version = "1", features = ["full"] }
 base64 = "0.22"
 uuid = { version = "1", features = ["v4"] }
+sha1 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 codegen-units = 1

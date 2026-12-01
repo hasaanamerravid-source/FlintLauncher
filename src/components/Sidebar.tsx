@@ -1,49 +1,28 @@
-import { For, Show } from "solid-js";
+import { Show } from "solid-js";
 import {
-  APP_VERSION,
   accountMenuOpen,
   currentTab,
   profile,
   setAccountMenuOpen,
   setCurrentTab,
-  showToast,
 } from "../store";
 import AccountMenu from "./AccountMenu";
 import { ChevronDown, NewsIcon, Sliders, User } from "./Icons";
 import steve from "../assets/images/steve.png";
 import grassIcon from "../assets/images/icon-grass.png";
-import bedrockIcon from "../assets/images/icon-bedrock.png";
-import dungeons2Icon from "../assets/images/icon-dungeons2.png";
-import dungeonsIcon from "../assets/images/icon-dungeons.png";
-import legendsIcon from "../assets/images/icon-legends.png";
-
-interface GameEntry {
-  id: string;
-  lines: string[];
-  icon: string;
-  pixelIcon?: boolean;
-}
-
-const GAMES: GameEntry[] = [
-  { id: "home", lines: ["HOME"], icon: steve },
-  { id: "java", lines: ["MINECRAFT:", "JAVA EDITION"], icon: grassIcon, pixelIcon: true },
-  { id: "bedrock", lines: ["MINECRAFT:", "BEDROCK EDITION"], icon: bedrockIcon, pixelIcon: true },
-  { id: "dungeons2", lines: ["MINECRAFT:", "DUNGEONS II"], icon: dungeons2Icon },
-  { id: "dungeons", lines: ["MINECRAFT", "DUNGEONS"], icon: dungeonsIcon },
-  { id: "legends", lines: ["MINECRAFT", "LEGENDS"], icon: legendsIcon },
-];
+import logo from "../assets/logo.png";
 
 function Sidebar() {
-  function chooseGame(game: GameEntry) {
-    if (game.id === "home" || game.id === "java") {
-      setCurrentTab("play");
-      return;
-    }
-    showToast("This launcher supports Minecraft: Java Edition only.", "info");
-  }
-
   return (
     <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src={logo} alt="" />
+        <div class="sidebar-brand-copy">
+          <span class="sidebar-brand-name">FLINTLAUNCHER</span>
+          <span class="sidebar-brand-tag">Minecraft: Java Edition</span>
+        </div>
+      </div>
+
       <button
         type="button"
         class="account-button"
@@ -77,26 +56,18 @@ function Sidebar() {
       </button>
 
       <nav class="game-nav" aria-label="Games">
-        <For each={GAMES}>
-          {(game) => (
-            <button
-              type="button"
-              class="game-item"
-              classList={{ "game-item--active": game.id === "java" }}
-              onClick={() => chooseGame(game)}
-            >
-              <img
-                class="game-icon"
-                classList={{ "game-icon--pixel": game.pixelIcon }}
-                src={game.icon}
-                alt=""
-              />
-              <span class="game-label">
-                <For each={game.lines}>{(line) => <span>{line}</span>}</For>
-              </span>
-            </button>
-          )}
-        </For>
+        <button
+          type="button"
+          class="game-item game-item--active"
+          aria-current={currentTab() === "play" ? "page" : undefined}
+          onClick={() => setCurrentTab("play")}
+        >
+          <img class="game-icon game-icon--pixel" src={grassIcon} alt="" />
+          <span class="game-label">
+            <span>MINECRAFT:</span>
+            <span>JAVA EDITION</span>
+          </span>
+        </button>
       </nav>
 
       <div class="sidebar-spacer" />
@@ -121,8 +92,6 @@ function Sidebar() {
           <span>SETTINGS</span>
         </button>
       </div>
-
-      <div class="sidebar-version">v{APP_VERSION} · offline</div>
 
       <AccountMenu open={accountMenuOpen()} onClose={() => setAccountMenuOpen(false)} />
     </aside>

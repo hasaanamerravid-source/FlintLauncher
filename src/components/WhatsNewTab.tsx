@@ -1,28 +1,28 @@
 import { APP_VERSION, GITHUB_URL, openExternal } from "../store";
 import UpdateButton from "./UpdateButton";
 import { ExternalLink } from "./Icons";
-import grassIcon from "../assets/images/icon-grass.png";
+import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
-    title: "The official launcher look",
-    text: "A Java Edition page with the game sidebar, hero art, version selector, green PLAY button, news cards, and matching dark palette.",
+    title: "Installs now finish",
+    text: "Mojang's version metadata is parsed the way it is actually published, including the client download that has no path field. Downloads are written to a temporary file first, so a dropped connection cannot leave a half-written jar behind.",
   },
   {
-    title: "Nothing downloads by itself",
-    text: "Opening the launcher only scans local files. Installing a version requires an explicit confirmation and shows progress while it runs.",
+    title: "Only Java Edition",
+    text: "The sidebar lists the one game this launcher supports. The placeholder Bedrock, Dungeons, and Legends entries are gone.",
   },
   {
-    title: "Offline accounts that stay local",
-    text: "Create, switch, and delete profiles without Microsoft or Mojang sign-in. Profiles are stored on this computer.",
+    title: "Native libraries are handled correctly",
+    text: "Modern Minecraft versions ship their native libraries as separate downloads. FlintLauncher selects the right ones for your operating system and CPU, unpacks them into the version folder, and starts Java with them in place.",
   },
   {
-    title: "PLAY now actually plays",
-    text: "The launcher starts Minecraft with the correct classpath, arguments, assets, and offline identity instead of only printing a command.",
+    title: "A proper launcher identity",
+    text: "New FlintLauncher name, app icon, window title, and installer metadata across Windows, macOS, and Linux.",
   },
   {
-    title: "Built-in self-update",
-    text: "Check for a newer launcher build from Settings or this page. Releases are published on GitHub.",
+    title: "Offline profiles and signed updates",
+    text: "Accounts stay on this computer. The update button reads signed builds from GitHub Releases and restarts into the new version when it is installed.",
   },
 ];
 
@@ -39,13 +39,13 @@ function WhatsNewTab() {
       </div>
 
       <div class="whatsnew-hero">
-        <img class="whatsnew-icon" src={grassIcon} alt="" />
+        <img class="whatsnew-icon" src={logo} alt="" />
         <div class="whatsnew-hero-copy">
-          <span class="whatsnew-eyebrow">MINECRAFT LAUNCHER · OFFLINE EDITION</span>
+          <span class="whatsnew-eyebrow">FLINTLAUNCHER · RELEASE NOTES</span>
           <h2>Version {APP_VERSION}</h2>
           <p>
-            A faithful Java Edition launcher front end with honest downloads, local profiles, and a
-            working game launch path.
+            A focused Java Edition launcher with offline accounts, explicit downloads, and signed
+            updates.
           </p>
         </div>
       </div>
@@ -64,8 +64,8 @@ function WhatsNewTab() {
 
       <div class="callout">
         <span>
-          Find the source, report issues, and download builds on GitHub. Minecraft is a trademark of
-          Mojang Synergies AB; this is an unofficial fan project.
+          Find the source, report issues, and download builds on GitHub. FlintLauncher is an
+          unofficial fan project, not affiliated with Mojang Studios or Microsoft.
         </span>
         <button type="button" class="link-button" onClick={() => openExternal(GITHUB_URL)}>
           Open GitHub
