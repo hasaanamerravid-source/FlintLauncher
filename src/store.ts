@@ -407,6 +407,7 @@ export async function setGameDirectory(dir: string) {
     await invoke("set_game_dir", { dir });
     setGameDir(dir);
     await refreshInstalledVersions();
+    await reloadProfiles();
     void checkJava();
     showToast("Game directory updated.", "success");
   } catch (e) {
@@ -532,9 +533,9 @@ export async function launchVersion(versionId: string) {
 
   const hasJava = await checkJava(versionId);
   if (!hasJava) {
-    const required = javaStatus()?.required_major;
+    const required = javaStatus()?.required_major ?? 8;
     setError(
-      `Java ${required ?? 25} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required ?? 25} and make sure \`java\` is on your PATH, then try again.`,
+      `Java ${required} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required} and make sure \`java\` is on your PATH, then try again.`,
     );
     showToast("A compatible Java runtime is required to launch this version.", "error");
     return;

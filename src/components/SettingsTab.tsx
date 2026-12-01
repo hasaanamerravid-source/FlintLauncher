@@ -125,15 +125,15 @@ function SettingsTab() {
             <span class="status-copy">
               <strong>
                 {javaInstalled()
-                  ? `Java ${javaStatus()?.detected_major ?? javaStatus()?.required_major ?? 25} detected`
-                  : `Java ${javaStatus()?.required_major ?? 25}+ not found`}
+                  ? `Java ${javaStatus()?.detected_major ?? javaStatus()?.required_major ?? 8} detected`
+                  : `Java ${javaStatus()?.required_major ?? 8}+ not found`}
               </strong>
               <span>
                 {javaInstalled()
-                  ? `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
+                  ? `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 8} or newer.`
                   : javaStatus()?.detected_major
-                    ? `Found Java ${javaStatus()?.detected_major}, but Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer.`
-                    : `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 25} or newer. Install it and add it to your PATH.`}
+                    ? `Found Java ${javaStatus()?.detected_major}, but Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 8} or newer.`
+                    : `Minecraft ${selectedVersion()} needs Java ${javaStatus()?.required_major ?? 8} or newer. Install it and add it to your PATH.`}
               </span>
             </span>
           </div>

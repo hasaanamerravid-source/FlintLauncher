@@ -16,9 +16,9 @@ use uuid::Uuid;
 
 const VERSION_MANIFEST_URL: &str = "https://launchermeta.mojang.com/mc/game/version_manifest.json";
 const MC_DIR_ENV_VAR: &str = "MC_LAUNCHER_DIR";
-/// Fallback for versions that do not publish a `javaVersion` block. Modern
-/// Minecraft (26.3) declares Java 25 in its metadata.
-const DEFAULT_JAVA_MAJOR: u32 = 25;
+/// Fallback for versions that do not publish a `javaVersion` block (and for
+/// `check_java_installed` with no version). Older versions use Java 8.
+const DEFAULT_JAVA_MAJOR: u32 = 8;
 
 // -----------------------------------------------------------------------------
 // Types
@@ -243,7 +243,14 @@ pub struct AppState {
 
 impl AppState {
     fn new() -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let game_dir = default_game_dir();
+        let game_dir = if let Ok(text) = fs::read_to_string(config_path()) {
+            serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v.get("game_dir").and_then(|s| s.as_str()).map(PathBuf::from))
+                .unwrap_or_else(default_game_dir)
+        } else {
+            default_game_dir()
+        };
         fs::create_dir_all(&game_dir)?;
         Ok(Self {
             versions: RwLock::new(Vec::new()),
@@ -292,6 +299,13 @@ fn default_game_dir() -> PathBuf {
     PathBuf::from(".minecraft")
 }
 
+fn config_path() -> PathBuf {
+    let base = default_game_dir();
+    base.parent()
+        .unwrap_or(Path::new("."))
+        .join("flintlauncher_config.json")
+}
+
 fn versions_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("versions")
 }
@@ -325,7 +339,12 @@ async fn set_game_dir(state: tauri::State<'_, Arc<AppState>>, dir: String) -> Re
     let path = PathBuf::from(&dir);
     fs::create_dir_all(&path).map_err(|e| e.to_string())?;
     let mut g = state.game_dir.write().await;
-    *g = path;
+    *g = path.clone();
+    drop(g);
+    // Persist the choice.
+    let json = serde_json::to_string(&serde_json::json!({ "game_dir": dir }))
+        .map_err(|e| e.to_string())?;
+    let _ = fs::write(config_path(), json);
     Ok(())
 }
 
@@ -1006,13 +1025,21 @@ async fn launch_game(
     }
 
     let native_subdirs = jvm_uses_native_subdirs(&detail);
-    for (jar, category) in &native_jars {
-        let destination = if native_subdirs && !category.is_empty() {
-            natives_dir.join(category)
-        } else {
-            natives_dir.clone()
-        };
-        extract_natives(jar, &destination)?;
+    // Skip extraction if the natives folder is already populated, so a
+    // second launch can't fail by overwriting a loaded DLL on Windows.
+    let natives_present = natives_dir
+        .read_dir()
+        .map(|mut entries| entries.next().is_some())
+        .unwrap_or(false);
+    if !natives_present {
+        for (jar, category) in &native_jars {
+            let destination = if native_subdirs && !category.is_empty() {
+                natives_dir.join(category)
+            } else {
+                natives_dir.clone()
+            };
+            extract_natives(jar, &destination)?;
+        }
     }
 
     let separator = if cfg!(target_os = "windows") {
