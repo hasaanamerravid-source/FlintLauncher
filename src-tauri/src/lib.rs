@@ -246,7 +246,11 @@ impl AppState {
         let game_dir = if let Ok(text) = fs::read_to_string(config_path()) {
             serde_json::from_str::<Value>(&text)
                 .ok()
-                .and_then(|v| v.get("game_dir").and_then(|s| s.as_str()).map(PathBuf::from))
+                .and_then(|v| {
+                    v.get("game_dir")
+                        .and_then(|s| s.as_str())
+                        .map(PathBuf::from)
+                })
                 .unwrap_or_else(default_game_dir)
         } else {
             default_game_dir()
@@ -1618,6 +1622,16 @@ fn extract_natives(jar: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn sha1_hex(bytes: &[u8]) -> String {
+    use sha1::{Digest, Sha1};
+    let digest = Sha1::digest(bytes);
+    let mut out = String::with_capacity(40);
+    for byte in digest {
+        out.push_str(&format!("{:02x}", byte));
+    }
+    out
+}
+
 fn json_rule_matches(rule: &Value) -> bool {
     if let Some(os) = rule.get("os") {
         if let Some(name) = os.get("name").and_then(|v| v.as_str()) {
@@ -1740,7 +1754,18 @@ async fn download_file(
             && metadata.len() > 0
             && expected_size.is_none_or(|size| metadata.len() == size)
         {
-            return Ok(());
+            // Verify the hash of the cached file when we have one, so a
+            // corrupted same-size file is not silently reused.
+            if let Some(expected) = expected_sha1 {
+                if let Ok(bytes) = fs::read(dest) {
+                    let actual = sha1_hex(&bytes);
+                    if actual.eq_ignore_ascii_case(expected) {
+                        return Ok(());
+                    }
+                }
+            } else {
+                return Ok(());
+            }
         }
     }
 

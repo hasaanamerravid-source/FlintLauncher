@@ -66,8 +66,11 @@ function InstallationsTab() {
     const l = loader();
     const base = baseVersion();
     if (l !== "vanilla" && base) {
+      const request = { l, base };
       setLoadingLoaders(true);
       void fetchLoaderVersions(l, base).then((vs) => {
+        // Ignore stale responses.
+        if (loader() !== request.l || baseVersion() !== request.base) return;
         setLoaderVersions(vs);
         setLoaderVersion(vs[vs.length - 1] ?? "");
         setLoadingLoaders(false);
