@@ -1,10 +1,12 @@
-import { Match, onMount, Show, Switch } from "solid-js";
+import { Match, onMount, Show, Switch, createEffect } from "solid-js";
 import {
+  accentColor,
   checkJava,
   clearError,
   currentTab,
   error,
   fetchGameDir,
+  reduceMotion,
   refreshInstalledVersions,
   reloadProfiles,
 } from "./store";
@@ -23,6 +25,11 @@ import { Close, Info } from "./components/Icons";
 import "./App.css";
 
 function App() {
+  createEffect(() => {
+    document.documentElement.style.setProperty("--accent", accentColor());
+    document.documentElement.classList.toggle("reduce-motion", reduceMotion());
+  });
+
   onMount(() => {
     // Local-only startup: load accounts, the game directory, Java detection,
     // and whichever versions are already on disk. No network, no downloads.

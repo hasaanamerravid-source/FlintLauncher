@@ -2584,3 +2584,98 @@ input {
     grid-template-columns: 1fr;
   }
 }
+
+/* ------------------------------------------------------------------------- */
+/* Customization                                                              */
+/* ------------------------------------------------------------------------- */
+:root {
+  --accent: #3b82f6;
+}
+
+button.btn--primary,
+.play-button {
+  background: var(--accent);
+}
+
+.color-swatches {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.color-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.color-swatch--active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.25);
+}
+
+.color-picker {
+  width: 26px;
+  height: 26px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.loader-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.loader-tab {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #3a3533;
+  background: #2a2625;
+  color: #c9c2bd;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.loader-tab--active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
+.version-pick-list--scroll {
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+.installation-icon-button {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  background: #2a2625;
+  border: 1px solid #3a3533;
+  border-radius: 6px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.installation-icon-button img {
+  width: 24px;
+  height: 24px;
+}

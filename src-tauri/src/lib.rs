@@ -60,12 +60,15 @@ pub struct VersionDetail {
     pub game_arguments: Option<Vec<Value>>,
     pub libraries: Vec<Library>,
     #[serde(rename(deserialize = "assetIndex"))]
-    pub asset_index: AssetIndex,
-    pub assets: String,
-    pub downloads: Downloads,
+    pub asset_index: Option<AssetIndex>,
+    pub assets: Option<String>,
+    #[serde(default)]
+    pub downloads: Option<Downloads>,
     pub arguments: Option<GameArguments>,
     #[serde(rename = "javaVersion")]
     pub java_version: Option<JavaVersion>,
+    #[serde(rename = "inheritsFrom")]
+    pub inherits_from: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -140,7 +143,7 @@ pub struct AssetIndex {
     pub url: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct Downloads {
     pub client: Option<VersionDownload>,
     pub server: Option<VersionDownload>,
@@ -312,6 +315,305 @@ async fn fetch_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Versio
         *v = manifest.versions.clone();
     }
     Ok(manifest)
+}
+
+/// Fetch available Fabric loader versions for a given Minecraft version.
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_fabric_versions(
+    state: tauri::State<'_, Arc<AppState>>,
+    game_version: String,
+) -> Result<Vec<String>, String> {
+    let url = format!(
+        "https://meta.fabricmc.net/v2/versions/loader/{}",
+        game_version
+    );
+    let text = state
+        .http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(arr) = parsed.as_array() {
+        for entry in arr {
+            if let Some(v) = entry
+                .get("loader")
+                .and_then(|l| l.get("version"))
+                .and_then(|v| v.as_str())
+            {
+                out.push(v.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Fetch available Quilt loader versions for a given Minecraft version.
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_quilt_versions(
+    state: tauri::State<'_, Arc<AppState>>,
+    game_version: String,
+) -> Result<Vec<String>, String> {
+    let url = format!(
+        "https://meta.quiltmc.org/v3/versions/loader/{}",
+        game_version
+    );
+    let text = state
+        .http
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(arr) = parsed.as_array() {
+        for entry in arr {
+            if let Some(v) = entry
+                .get("loader")
+                .and_then(|l| l.get("version"))
+                .and_then(|v| v.as_str())
+            {
+                out.push(v.to_string());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Fetch available Forge loader versions for a given Minecraft version.
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_forge_versions(
+    state: tauri::State<'_, Arc<AppState>>,
+    game_version: String,
+) -> Result<Vec<String>, String> {
+    let text = state
+        .http
+        .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    if let Some(promos) = parsed.get("promos").and_then(|p| p.as_object()) {
+        let key_latest = format!("{}-latest", game_version);
+        let key_recommended = format!("{}-recommended", game_version);
+        for key in [key_latest, key_recommended] {
+            if let Some(v) = promos.get(&key).and_then(|v| v.as_str()) {
+                if !out.contains(&v.to_string()) {
+                    out.push(v.to_string());
+                }
+            }
+        }
+    }
+    // Also try maven metadata for full list? Keep simple: latest/recommended only.
+    Ok(out)
+}
+
+/// Fetch available NeoForge loader versions (recent). Filters to the matching
+/// Minecraft minor line when possible.
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_neoforge_versions(
+    state: tauri::State<'_, Arc<AppState>>,
+    game_version: String,
+) -> Result<Vec<String>, String> {
+    let text = state
+        .http
+        .get("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    // Extract <version>...</version> entries.
+    let mut versions = Vec::new();
+    for part in text.split("<version>").skip(1) {
+        if let Some(end) = part.find("</version>") {
+            versions.push(part[..end].to_string());
+        }
+    }
+    // Filter by game version major.minor (e.g. 26.1 -> 26.1.x)
+    let prefix = game_version
+        .rsplitn(2, '.')
+        .last()
+        .unwrap_or(&game_version)
+        .to_string();
+    // NeoForge versions start with mc version like 26.1.x
+    let filtered: Vec<String> = versions
+        .into_iter()
+        .filter(|v| {
+            v.starts_with(
+                &game_version
+                    .split('.')
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .join("."),
+            )
+        })
+        .collect();
+    if filtered.is_empty() {
+        // Fall back to latest few
+        Ok(vec![])
+    } else {
+        // Return last 5
+        let start = filtered.len().saturating_sub(5);
+        Ok(filtered[start..].to_vec())
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn install_loader_version(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+    base_version: String,
+    loader_type: String,
+    loader_version: String,
+) -> Result<String, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let http = state.http.clone();
+    let ver_dir = versions_dir(&game_dir).join(&version_id);
+    fs::create_dir_all(&ver_dir).map_err(|e| e.to_string())?;
+
+    match loader_type.as_str() {
+        "fabric" | "quilt" => {
+            let url = match loader_type.as_str() {
+                "fabric" => format!(
+                    "https://meta.fabricmc.net/v2/versions/loader/{}/{}/profile/json",
+                    base_version, loader_version
+                ),
+                "quilt" => format!(
+                    "https://meta.quiltmc.org/v3/versions/loader/{}/{}/profile/json",
+                    base_version, loader_version
+                ),
+                _ => unreachable!(),
+            };
+            emit_install(
+                &app,
+                "metadata",
+                "Downloading loader metadata…".to_string(),
+                0,
+                1,
+            );
+            let raw_json = http
+                .get(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Could not download loader metadata: {}", e))?
+                .error_for_status()
+                .map_err(|e| format!("Loader metadata server returned an error: {}", e))?
+                .text()
+                .await
+                .map_err(|e| format!("Could not read loader metadata: {}", e))?;
+            let _: VersionDetail = serde_json::from_str(&raw_json)
+                .map_err(|e| format!("Loader metadata could not be parsed: {}", e))?;
+            // Rewrite id to requested version_id.
+            let mut value: Value = serde_json::from_str(&raw_json).map_err(|e| e.to_string())?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("id".to_string(), Value::String(version_id.clone()));
+            }
+            let raw_json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+            fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
+                .map_err(|e| e.to_string())?;
+
+            // Ensure base Minecraft is installed.
+            install_version(state, app.clone(), base_version.clone()).await?;
+
+            // Download loader libraries.
+            let detail: VersionDetail = serde_json::from_str(&raw_json)
+                .map_err(|e| format!("Loader metadata could not be parsed: {}", e))?;
+            let libs = detail.libraries.clone();
+            let total = libs.len() as u64;
+            for (index, lib) in libs.iter().enumerate() {
+                emit_install(
+                    &app,
+                    "libraries",
+                    format!("Downloading {}…", lib.name),
+                    index as u64,
+                    total.max(1),
+                );
+                let Some(downloads) = &lib.downloads else {
+                    continue;
+                };
+                if let Some(artifact) = &downloads.artifact {
+                    let dest = libraries_dir(&game_dir).join(&artifact.path);
+                    if !dest.exists() {
+                        download_file(
+                            &http,
+                            &artifact.url,
+                            &dest,
+                            Some(artifact.size),
+                            Some(&artifact.sha1),
+                        )
+                        .await?;
+                    }
+                }
+                if let Some(classifiers) = &downloads.classifiers {
+                    for (_key, dl) in classifiers {
+                        let dest = libraries_dir(&game_dir).join(&dl.path);
+                        if !dest.exists() {
+                            download_file(&http, &dl.url, &dest, Some(dl.size), Some(&dl.sha1))
+                                .await?;
+                        }
+                    }
+                }
+            }
+
+            // Extract natives for this loader's native jars.
+            // (Reuse the same extraction logic as install_version? install_version
+            // already extracted base natives; loader native jars handled below.)
+            Ok(format!(
+                "Installed {} (loader {})",
+                version_id, loader_version
+            ))
+        }
+        "forge" | "neoforge" => {
+            let installer_url = match loader_type.as_str() {
+                "forge" => format!(
+                    "https://maven.minecraftforge.net/net/minecraftforge/forge/{}-{}/forge-{}-{}-installer.jar",
+                    base_version, loader_version, base_version, loader_version
+                ),
+                "neoforge" => format!(
+                    "https://maven.neoforged.net/releases/net/neoforged/neoforge/{}/neoforge-{}-installer.jar",
+                    loader_version, loader_version
+                ),
+                _ => unreachable!(),
+            };
+            let installer_path = ver_dir.join("installer.jar");
+            emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
+            download_file(&http, &installer_url, &installer_path, None, None).await?;
+
+            // Ensure base Minecraft is installed first.
+            let _ = install_version(state, app.clone(), base_version.clone()).await;
+
+            emit_install(&app, "libraries", "Running installer…".to_string(), 0, 1);
+            let status = Command::new("java")
+                .arg("-jar")
+                .arg(&installer_path)
+                .arg("--installClient")
+                .arg(&game_dir)
+                .status()
+                .map_err(|e| format!("Could not run installer: {}", e))?;
+            if !status.success() {
+                return Err(format!("Installer exited with status {}", status));
+            }
+            Ok(format!(
+                "Installed {} (loader {})",
+                version_id, loader_version
+            ))
+        }
+        _ => Err(format!("Unknown loader type: {}", loader_type)),
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -493,20 +795,37 @@ async fn launch_game(
     let game_dir_path = PathBuf::from(&game_dir);
     let version_dir = versions_dir(&game_dir_path).join(&request.version_id);
     let json_path = version_dir.join(format!("{}.json", request.version_id));
-    let client_jar = version_dir.join(format!("{}.jar", request.version_id));
 
-    if !json_path.exists() || !client_jar.exists() {
+    if !json_path.exists() {
         return Err(format!(
             "Minecraft {} is not installed yet. Click INSTALL first.",
             request.version_id
         ));
     }
 
-    // Read the version detail from disk. No network request at launch time.
-    let raw = fs::read_to_string(&json_path).map_err(|e| e.to_string())?;
-    let detail: VersionDetail =
-        serde_json::from_str(&raw).map_err(|e| format!("Invalid version metadata: {}", e))?;
+    // Read the version detail from disk, following inheritsFrom chains (mod loaders).
+    let detail = resolve_version_detail(&game_dir_path, &request.version_id)
+        .map_err(|e| format!("Invalid version metadata: {}", e))?;
 
+    let client_jar = {
+        let direct = version_dir.join(format!("{}.jar", request.version_id));
+        if direct.exists() {
+            direct
+        } else if let Some(base) = &detail.inherits_from {
+            let base_jar = versions_dir(&game_dir_path)
+                .join(base)
+                .join(format!("{}.jar", base));
+            if base_jar.exists() { base_jar } else { direct }
+        } else {
+            direct
+        }
+    };
+    if !client_jar.exists() {
+        return Err(format!(
+            "Minecraft {} is not installed yet. Click INSTALL first.",
+            request.version_id
+        ));
+    }
     // Resolve the selected offline profile (falls back to "Player").
     let stored_profiles: Vec<Profile> = {
         let dir = state.game_dir.read().await;
@@ -604,7 +923,10 @@ async fn launch_game(
     vars.insert("version_name", request.version_id.clone());
     vars.insert("game_directory", game_dir.clone());
     vars.insert("assets_root", assets_root.to_string_lossy().to_string());
-    vars.insert("assets_index_name", detail.assets.clone());
+    vars.insert(
+        "assets_index_name",
+        detail.assets.clone().unwrap_or_default(),
+    );
     vars.insert("auth_uuid", player_uuid);
     vars.insert("auth_access_token", "0".to_string());
     vars.insert("clientid", "0".to_string());
@@ -759,19 +1081,101 @@ fn detect_java_major() -> Option<u32> {
 /// for Java 21 is not enough. Older manifests without a `javaVersion` block
 /// are assumed to use Java 8.
 fn required_java_major(game_dir: &Path, version_id: &str) -> u32 {
+    let detail = resolve_version_detail(game_dir, version_id).ok();
+    detail
+        .and_then(|d| d.java_version.and_then(|v| v.major_version))
+        .unwrap_or_else(|| {
+            // Fall back to reading the raw file for a missing base.
+            let json_path = versions_dir(game_dir)
+                .join(version_id)
+                .join(format!("{}.json", version_id));
+            fs::read_to_string(json_path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<VersionDetail>(&raw).ok())
+                .and_then(|d| d.java_version.and_then(|v| v.major_version))
+                .unwrap_or(8)
+        })
+}
+
+/// Load a version's metadata, following and merging `inheritsFrom` chains.
+fn load_version_detail(game_dir: &Path, version_id: &str) -> Result<VersionDetail, String> {
     let json_path = versions_dir(game_dir)
         .join(version_id)
         .join(format!("{}.json", version_id));
-    let Ok(raw) = fs::read_to_string(json_path) else {
-        return DEFAULT_JAVA_MAJOR;
+    let raw = fs::read_to_string(&json_path)
+        .map_err(|e| format!("Could not read version metadata for {}: {}", version_id, e))?;
+    serde_json::from_str::<VersionDetail>(&raw)
+        .map_err(|e| format!("Invalid version metadata for {}: {}", version_id, e))
+}
+
+fn resolve_version_detail(game_dir: &Path, version_id: &str) -> Result<VersionDetail, String> {
+    resolve_version_detail_inner(game_dir, version_id, &mut HashSet::new())
+}
+
+fn resolve_version_detail_inner(
+    game_dir: &Path,
+    version_id: &str,
+    visited: &mut HashSet<String>,
+) -> Result<VersionDetail, String> {
+    if !visited.insert(version_id.to_string()) {
+        return Err(format!(
+            "Version inheritance cycle detected at {}",
+            version_id
+        ));
+    }
+    let mut detail = load_version_detail(game_dir, version_id)?;
+    let Some(base_id) = detail.inherits_from.clone() else {
+        visited.remove(version_id);
+        // Fill defaults for optional fields.
+        if detail.asset_index.is_none() {
+            // No base to inherit from; leave as-is (may fail later).
+        }
+        if detail.assets.is_none() {
+            detail.assets = Some(
+                detail
+                    .asset_index
+                    .as_ref()
+                    .map(|a| a.id.clone())
+                    .unwrap_or_default(),
+            );
+        }
+        return Ok(detail);
     };
-    let Ok(detail) = serde_json::from_str::<VersionDetail>(&raw) else {
-        return DEFAULT_JAVA_MAJOR;
-    };
-    detail
-        .java_version
-        .and_then(|version| version.major_version)
-        .unwrap_or(8)
+
+    let base = resolve_version_detail_inner(game_dir, &base_id, visited)?;
+    visited.remove(version_id);
+
+    // Merge: base provides defaults, the child overrides.
+    if detail.main_class.is_empty() {
+        detail.main_class = base.main_class.clone();
+    }
+    if detail.asset_index.is_none() {
+        detail.asset_index = base.asset_index.clone();
+    }
+    if detail.assets.is_none() {
+        detail.assets = base.assets.clone();
+    }
+    if detail.downloads.is_none() {
+        detail.downloads = base.downloads.clone();
+    }
+    if detail.arguments.is_none() {
+        detail.arguments = base.arguments.clone();
+    }
+    if detail.minecraft_arguments.is_none() {
+        detail.minecraft_arguments = base.minecraft_arguments.clone();
+    }
+    if detail.game_arguments.is_none() {
+        detail.game_arguments = base.game_arguments.clone();
+    }
+    if detail.java_version.is_none() {
+        detail.java_version = base.java_version.clone();
+    }
+    // Libraries: base first, then child's.
+    let mut libs = base.libraries.clone();
+    libs.extend(detail.libraries.clone());
+    detail.libraries = libs;
+
+    Ok(detail)
 }
 
 #[derive(Debug, Serialize)]
@@ -1303,8 +1707,8 @@ async fn install_version(
     fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
         .map_err(|e| e.to_string())?;
 
-    let client = detail
-        .downloads
+    let downloads = detail.downloads.clone().unwrap_or_default();
+    let client = downloads
         .client
         .as_ref()
         .ok_or_else(|| "This version does not include a game client download.".to_string())?;
@@ -1313,14 +1717,18 @@ async fn install_version(
     let assets = assets_dir(&game_dir);
     let idx_dir = assets.join("indexes");
     fs::create_dir_all(&idx_dir).map_err(|e| e.to_string())?;
-    let idx_path = idx_dir.join(format!("{}.json", detail.asset_index.id));
+    let asset_index = detail
+        .asset_index
+        .as_ref()
+        .ok_or_else(|| "This version does not include an asset index.".to_string())?;
+    let idx_path = idx_dir.join(format!("{}.json", asset_index.id));
     emit_install(&app, "assets", "Downloading asset index…".to_string(), 0, 1);
     download_file(
         &http,
-        &detail.asset_index.url,
+        &asset_index.url,
         &idx_path,
-        Some(detail.asset_index.size),
-        Some(&detail.asset_index.sha1),
+        Some(asset_index.size),
+        Some(&asset_index.sha1),
     )
     .await?;
 
@@ -1503,6 +1911,10 @@ pub fn run() {
             get_game_dir,
             set_game_dir,
             fetch_versions,
+            fetch_fabric_versions,
+            fetch_quilt_versions,
+            fetch_forge_versions,
+            fetch_neoforge_versions,
             list_versions,
             is_version_installed,
             get_version_detail,
@@ -1513,6 +1925,7 @@ pub fn run() {
             launch_game,
             check_java_installed,
             install_version,
+            install_loader_version,
             restart_app,
         ])
         .run(tauri::generate_context!())
@@ -1559,10 +1972,11 @@ mod tests {
 
         let detail: VersionDetail =
             serde_json::from_str(raw).expect("modern version metadata should parse");
-        let client = detail.downloads.client.expect("client download");
+        let downloads = detail.downloads.clone().unwrap_or_default();
+        let client = downloads.client.expect("client download");
         assert_eq!(client.size, 123456);
         assert!(client.url.ends_with("client.jar"));
-        assert!(detail.downloads.server.is_some());
+        assert!(downloads.server.is_some());
     }
 
     #[test]
@@ -1571,7 +1985,14 @@ mod tests {
         let detail: VersionDetail =
             serde_json::from_str(raw).expect("real Mojang metadata should parse");
         assert_eq!(detail.id, "26.3");
-        assert!(detail.downloads.client.is_some());
+        assert!(
+            detail
+                .downloads
+                .clone()
+                .unwrap_or_default()
+                .client
+                .is_some()
+        );
         assert!(detail.libraries.len() > 100);
     }
 

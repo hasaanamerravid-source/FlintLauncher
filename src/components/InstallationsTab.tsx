@@ -1,20 +1,36 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, Show, createEffect } from "solid-js";
 import {
   gameDir,
   installedVersions,
+  installationIcons,
   isInstalledCached,
-  KNOWN_VERSIONS,
   launching,
   launchVersion,
   openGameDir,
-  openInstallDialog,
   openVersionDir,
   selectedVersion,
+  setInstallationIcon,
   versionLabel,
+  fetchVersionManifest,
+  fetchLoaderVersions,
+  installLoader,
+  startInstall,
+  setInstallVersionId,
 } from "../store";
+import type { McVersion } from "../types";
 import Modal from "./Modal";
 import { Folder, Plus } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
+
+const ICON_CHOICES = ["⛏️", "🌍", "🎮", "🧱", "🐉", "🌿"];
+
+const LOADERS = [
+  { id: "vanilla", label: "Vanilla" },
+  { id: "fabric", label: "Fabric" },
+  { id: "quilt", label: "Quilt" },
+  { id: "forge", label: "Forge" },
+  { id: "neoforge", label: "NeoForge" },
+];
 
 function typeName(type: string) {
   if (type === "snapshot") return "Snapshot";
@@ -26,10 +42,64 @@ function typeName(type: string) {
 function InstallationsTab() {
   const [pickerOpen, setPickerOpen] = createSignal(false);
   const [customVersion, setCustomVersion] = createSignal("");
+  const [allVersions, setAllVersions] = createSignal<McVersion[]>([]);
+  const [loadingVersions, setLoadingVersions] = createSignal(false);
+  const [search, setSearch] = createSignal("");
+  const [loader, setLoader] = createSignal("vanilla");
+  const [baseVersion, setBaseVersion] = createSignal("26.3");
+  const [loaderVersions, setLoaderVersions] = createSignal<string[]>([]);
+  const [loaderVersion, setLoaderVersion] = createSignal("");
+  const [loadingLoaders, setLoadingLoaders] = createSignal(false);
+
+  createEffect(() => {
+    if (pickerOpen()) {
+      if (allVersions().length === 0) {
+        setLoadingVersions(true);
+        void fetchVersionManifest().then((m) => {
+          if (m) setAllVersions(m.versions);
+          setLoadingVersions(false);
+        });
+      }
+    }
+  });
+
+  createEffect(() => {
+    const l = loader();
+    const base = baseVersion();
+    if (l !== "vanilla" && base) {
+      setLoadingLoaders(true);
+      void fetchLoaderVersions(l, base).then((vs) => {
+        setLoaderVersions(vs);
+        setLoaderVersion(vs[0] ?? "");
+        setLoadingLoaders(false);
+      });
+    } else {
+      setLoaderVersions([]);
+      setLoaderVersion("");
+    }
+  });
+
+  const filteredVersions = () => {
+    const q = search().toLowerCase().trim();
+    let list = allVersions();
+    if (q) list = list.filter((v) => v.id.toLowerCase().includes(q));
+    return list.slice(0, 80);
+  };
 
   function chooseVersion(versionId: string) {
     setPickerOpen(false);
-    openInstallDialog(versionId);
+    setInstallVersionId(versionId);
+    void startInstall();
+  }
+
+  function chooseLoaderInstall() {
+    const base = baseVersion();
+    const lv = loaderVersion();
+    const l = loader();
+    if (!base || !lv) return;
+    const versionId = `${base}-${l}-${lv}`;
+    setPickerOpen(false);
+    void installLoader(versionId, base, l, lv);
   }
 
   return (
@@ -57,11 +127,7 @@ function InstallationsTab() {
                 Minecraft isn’t installed in this launcher directory. Install a version to start
                 playing. Nothing downloads until you confirm it.
               </p>
-              <button
-                type="button"
-                class="btn btn--primary"
-                onClick={() => openInstallDialog("26.3")}
-              >
+              <button type="button" class="btn btn--primary" onClick={() => chooseVersion("26.3")}>
                 Install Minecraft 26.3
               </button>
             </div>
@@ -74,7 +140,21 @@ function InstallationsTab() {
           <For each={installedVersions()}>
             {(version) => (
               <div class="installation-row">
-                <img class="installation-icon" src={grassIcon} alt="" />
+                <button
+                  type="button"
+                  class="installation-icon-button"
+                  title="Change icon"
+                  onClick={() => {
+                    const current = installationIcons()[version.id] || "🌿";
+                    const idx = ICON_CHOICES.indexOf(current);
+                    const next = ICON_CHOICES[(idx + 1) % ICON_CHOICES.length];
+                    setInstallationIcon(version.id, next);
+                  }}
+                >
+                  {installationIcons()[version.id] || (
+                    <img class="installation-icon" src={grassIcon} alt="" />
+                  )}
+                </button>
                 <div class="installation-copy">
                   <div class="installation-name">{versionLabel(version.id)}</div>
                   <div class="installation-meta">
@@ -115,37 +195,108 @@ function InstallationsTab() {
       <Show when={pickerOpen()}>
         <Modal
           title="New installation"
-          subtitle="Choose a Minecraft version to install"
-          width="540px"
+          subtitle="Choose a Minecraft version and optional mod loader"
+          width="620px"
           onClose={() => setPickerOpen(false)}
         >
-          <div class="version-pick-list">
-            <For each={KNOWN_VERSIONS}>
-              {(known) => (
-                <div class="version-pick-row">
-                  <img class="version-pick-icon" src={grassIcon} alt="" />
-                  <div class="version-pick-copy">
-                    <div class="version-pick-label">{known.label}</div>
-                    <div class="version-pick-id">Minecraft {known.id}</div>
-                  </div>
-                  <Show
-                    when={isInstalledCached(known.id)}
-                    fallback={
-                      <button
-                        type="button"
-                        class="btn btn--small btn--primary"
-                        onClick={() => chooseVersion(known.id)}
-                      >
-                        Install
-                      </button>
-                    }
-                  >
-                    <span class="version-pick-installed">Installed</span>
-                  </Show>
-                </div>
+          <div class="loader-tabs">
+            <For each={LOADERS}>
+              {(l) => (
+                <button
+                  type="button"
+                  class="loader-tab"
+                  classList={{ "loader-tab--active": loader() === l.id }}
+                  onClick={() => setLoader(l.id)}
+                >
+                  {l.label}
+                </button>
               )}
             </For>
           </div>
+
+          <Show when={loader() === "vanilla"}>
+            <input
+              class="text-input"
+              placeholder="Search versions…"
+              value={search()}
+              onInput={(e) => setSearch(e.currentTarget.value)}
+            />
+            <div class="version-pick-list version-pick-list--scroll">
+              <Show when={!loadingVersions()} fallback={<p class="field-hint">Loading versions…</p>}>
+                <For each={filteredVersions()}>
+                  {(v) => (
+                    <div class="version-pick-row">
+                      <img class="version-pick-icon" src={grassIcon} alt="" />
+                      <div class="version-pick-copy">
+                        <div class="version-pick-label">{v.id}</div>
+                        <div class="version-pick-id">{typeName(v.type)}</div>
+                      </div>
+                      <Show
+                        when={isInstalledCached(v.id)}
+                        fallback={
+                          <button
+                            type="button"
+                            class="btn btn--small btn--primary"
+                            onClick={() => chooseVersion(v.id)}
+                          >
+                            Install
+                          </button>
+                        }
+                      >
+                        <span class="version-pick-installed">Installed</span>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </Show>
+            </div>
+          </Show>
+
+          <Show when={loader() !== "vanilla"}>
+            <div class="field">
+              <label class="field-label">BASE MINECRAFT VERSION</label>
+              <select
+                class="text-input"
+                value={baseVersion()}
+                onChange={(e) => setBaseVersion(e.currentTarget.value)}
+              >
+                <For each={allVersions().filter((v) => v.type === "release").slice(0, 40)}>
+                  {(v) => <option value={v.id}>{v.id}</option>}
+                </For>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label">{loader().toUpperCase()} VERSION</label>
+              <Show
+                when={!loadingLoaders()}
+                fallback={<p class="field-hint">Loading loader versions…</p>}
+              >
+                <select
+                  class="text-input"
+                  value={loaderVersion()}
+                  onChange={(e) => setLoaderVersion(e.currentTarget.value)}
+                >
+                  <For each={loaderVersions()}>
+                    {(v) => <option value={v}>{v}</option>}
+                  </For>
+                </select>
+              </Show>
+            </div>
+            <p class="field-hint">
+              Installs {loader()} {loaderVersion()} on top of Minecraft {baseVersion()}. A separate
+              instance folder is created under versions/.
+            </p>
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="btn btn--primary"
+                disabled={!baseVersion() || !loaderVersion()}
+                onClick={chooseLoaderInstall}
+              >
+                Install
+              </button>
+            </div>
+          </Show>
 
           <div class="custom-version">
             <label class="field-label" for="custom-version">
@@ -169,10 +320,6 @@ function InstallationsTab() {
                 Continue
               </button>
             </div>
-            <p class="field-hint">
-              The version must be available in Mojang’s version manifest. Installation always asks
-              for confirmation first.
-            </p>
           </div>
 
           <div class="modal-actions">

@@ -1,8 +1,9 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import {
   APP_VERSION,
   GITHUB_URL,
   WEBSITE_URL,
+  accentColor,
   checkJava,
   gameDir,
   javaInstalled,
@@ -11,8 +12,13 @@ import {
   openExternal,
   openGameDir,
   profile,
+  reduceMotion,
   selectedVersion,
   setAccountMenuOpen,
+  showNews,
+  updateAccentColor,
+  updateReduceMotion,
+  updateShowNews,
   setGameDirectory,
   setMemoryMb,
 } from "../store";
@@ -136,6 +142,65 @@ function SettingsTab() {
           >
             <JavaCup size={15} />
             Check again
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>Appearance</h2>
+          <p>Customize the launcher look and feel.</p>
+        </div>
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Accent color</strong>
+            <span>Used for buttons and highlights.</span>
+          </div>
+          <div class="color-swatches">
+            <For each={["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#ec4899"]}>
+              {(color) => (
+                <button
+                  type="button"
+                  class="color-swatch"
+                  classList={{ "color-swatch--active": accentColor() === color }}
+                  style={{ background: color }}
+                  onClick={() => updateAccentColor(color)}
+                  aria-label={color}
+                />
+              )}
+            </For>
+            <input
+              type="color"
+              class="color-picker"
+              value={accentColor()}
+              onInput={(e) => updateAccentColor(e.currentTarget.value)}
+            />
+          </div>
+        </div>
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Reduce motion</strong>
+            <span>Disable animations for power saving.</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => updateReduceMotion(!reduceMotion())}
+          >
+            {reduceMotion() ? "On" : "Off"}
+          </button>
+        </div>
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Show news cards</strong>
+            <span>Toggle the news strip on the Play page.</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => updateShowNews(!showNews())}
+          >
+            {showNews() ? "On" : "Off"}
           </button>
         </div>
       </section>
