@@ -7,7 +7,7 @@ import {
   setCurrentTab,
 } from "../store";
 import AccountMenu from "./AccountMenu";
-import { ChevronDown, NewsIcon, Puzzle, Sliders, User } from "./Icons";
+import { ChevronDown, NewsIcon, Sliders, User } from "./Icons";
 import steve from "../assets/images/steve.png";
 import grassIcon from "../assets/images/icon-grass.png";
 import logo from "../assets/logo.png";
@@ -73,15 +73,6 @@ function Sidebar() {
       <div class="sidebar-spacer" />
 
       <div class="sidebar-tools">
-        <button
-          type="button"
-          class="sidebar-tool"
-          classList={{ "sidebar-tool--active": currentTab() === "mods" }}
-          onClick={() => setCurrentTab("mods")}
-        >
-          <Puzzle size={19} />
-          <span>MODS</span>
-        </button>
         <button
           type="button"
           class="sidebar-tool"

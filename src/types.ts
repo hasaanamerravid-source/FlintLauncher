@@ -106,27 +106,10 @@ export interface GameStatus {
 
 export interface GameLogLine {
   id: number;
+  time?: string;
   version_id: string;
   stream: "stdout" | "stderr" | string;
   line: string;
-}
-
-export interface ModHit {
-  source: "modrinth" | "curseforge" | string;
-  id: string;
-  name: string;
-  description: string;
-  icon_url?: string;
-  downloads: number;
-  author: string;
-  categories: string[];
-}
-
-export interface ModEntry {
-  file_name: string;
-  name: string;
-  size: number;
-  enabled: boolean;
 }
 
 export interface InstallProgress {
@@ -140,7 +123,6 @@ export interface InstallProgress {
 export type Tab =
   | "play"
   | "installations"
-  | "mods"
   | "realms"
   | "skins"
   | "patch-notes"

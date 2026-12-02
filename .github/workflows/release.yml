@@ -101,14 +101,16 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** makes downloads, launching, and mods feel like one continuous flow.
+            **FlintLauncher v__VERSION__** focuses on the issues reported after 1.0.4: the terminal, the game folder, download controls, and visual consistency.
 
-            - Downloads now run in a non-blocking bar at the bottom of the window with byte-weighted overall progress, live speed, and ETA.
-            - The Play button shows launch progress, the game console streams output while Minecraft starts, and a second Play press can no longer start a duplicate instance.
-            - Added a Mods tab with Modrinth search/install and optional CurseForge support (bring your own free API key).
-            - New backgrounds for the Play page, custom game resolution, and performance JVM flags.
-            - Uninstall versions from Installations, open the logs folder from Settings, and open the game folder at any time.
-            - Legacy assets, modern argument rules, Windows argfile fallback, and JAVA_HOME detection are handled correctly.
+            - The in-app console now always shows launcher messages (Java, game folder, process start, exit code) as well as Minecraft stdout/stderr. Output is batched so the launcher stays responsive.
+            - Fixed Open game folder, Open version folder, and Open logs. They now use backend commands instead of the frontend opener scope that was rejecting paths.
+            - The game directory can be changed with a native Browse… picker or a typed path. The folder is created, checked for write access, persisted, and the version list refreshes immediately.
+            - Downloads can be paused, resumed, or stopped. Stop removes temporary .part files and keeps completed files for the next attempt.
+            - Redesigned the download bar in the Minecraft launcher style, with a grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
+            - Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
+            - Restyled the memory slider with a block thumb, live value, and 2/4/8/16 GB presets. The default accent is now Minecraft green.
+            - Removed the unfinished Mods library so it can be rebuilt properly later. Existing files in your mods folder are untouched.
 
             Requires the Java runtime declared by each version (Java 25 for 26.3). Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

@@ -15,25 +15,26 @@
 ## What it does
 
 - **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
-- **Customizable.** Accent color, four Play-page backgrounds, reduced motion, news cards, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
+- **Customizable.** Accent color, six official Minecraft Play-page backgrounds, reduced motion, news cards, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
 - **Offline accounts.** Create, switch, and delete local profiles without Microsoft or Mojang sign-in. Names are validated as 3 to 16 letters, numbers, or underscores.
-- **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, and ETA while you keep using the launcher.
+- **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, ETA, pause, resume, and stop while you keep using the launcher.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, and verifies what it writes.
-- **Real launching.** It builds the classpath and JVM/game arguments, extracts the native libraries for the host OS and CPU, and starts Java. A launch progress bar, a live in-app console, and single-instance protection keep starts predictable.
-- **Mods.** Search and install from Modrinth without a key, or add a free CurseForge API key. Installed mods can be listed and removed from the Mods tab.
-- **Housekeeping.** Uninstall versions, open the version folder, and open the logs folder directly from the launcher.
+- **Real launching.** It builds the classpath and JVM/game arguments, extracts the native libraries for the host OS and CPU, and starts Java. A launch progress bar, a live in-app console with launcher messages and game output, and single-instance protection keep starts predictable.
+- **Housekeeping.** Change the game folder with a native folder picker, open the game or version folder, uninstall versions, and open the logs folder directly from the launcher.
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
-## What changed in 1.0.4
+## What changed in 1.0.5
 
-- Downloads moved out of the modal into a persistent bottom bar. Progress is weighted by bytes across the client, libraries, and assets, with speed and ETA, and the rest of the launcher stays usable.
-- The Play button shows launch progress, and the in-app console streams Minecraft's stdout/stderr while it starts. Only one game instance can run at a time.
-- Added the Mods tab: Modrinth search and install (with required dependencies), optional CurseForge search/install via a user-supplied API key, and an installed-mods list with removal.
-- Added four Play-page backgrounds, custom resolution, performance JVM flags, and a Settings shortcut to open the logs folder.
-- Installations can now be uninstalled with a confirmation step. The new-installation picker and loader installs use the same non-blocking download bar.
-- Fixed legacy `virtual` assets for pre-1.6 versions, modern rule `features`/`os.version` handling, Windows long-classpath argfiles, and `JAVA_HOME`/`CREATE_NO_WINDOW` Java detection.
-- Modal dialogs now trap focus, restore it on close, and use proper dialog labelling.
+- The in-app console now always shows launcher messages (Java runtime, game folder, process start, exit code) as well as Minecraft stdout/stderr, so a failed launch is never an empty terminal. Log lines are batched to keep the UI responsive.
+- Fixed opening the game folder, version folder, and logs folder. These now use backend commands instead of the frontend opener scope, which was rejecting arbitrary paths.
+- The game directory can be changed with a native **Browse…** picker or a typed path. The folder is created and checked for write access, the choice is persisted, and installed versions, the selected version, profiles, and Java are refreshed immediately.
+- Downloads can be paused, resumed, or stopped from the bottom bar. Stopping removes temporary `.part` files and leaves the version marked as not installed; completed files are reused on retry.
+- Redesigned the download bar around the Minecraft launcher look: grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
+- Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
+- Restyled the memory slider with a Minecraft-style track, block thumb, live value, and quick 2/4/8/16 GB presets. The default accent is now Minecraft green.
+- Removed the unfinished Mods library so it can be rebuilt properly later instead of shipping a half-working feature. Existing mods in the game's `mods` folder are untouched.
+- General polish: wrapped settings rows, clearer install dialog actions, and reduced console/download re-render churn.
 
 ## Downloads and network use
 
@@ -205,7 +206,7 @@ The parser tests include Mojang's real `26.3` metadata and a minimal modern mani
 ## Assets and licenses
 
 - Source code: MIT. See [LICENSE](LICENSE).
-- Minecraft art, the Java Edition logo, game icons, and Steve skin: property of Mojang Studios/Microsoft. Included for a non-commercial fan project. Remove or replace them if you redistribute this for other purposes.
+- Minecraft art, the Java Edition logo, game icons, Steve skin, and the official wallpapers: property of Mojang Studios/Microsoft. Wallpapers are included for a non-commercial fan project and were sourced from the Minecraft Wiki's copies of official Mojang artwork. Remove or replace them if you redistribute this for other purposes.
 - Noto Sans and Press Start 2P: SIL Open Font License.
 - The FlintLauncher name and grass-block icon are original artwork for this project.
 - This project is not approved by or associated with Mojang Studios or Microsoft.

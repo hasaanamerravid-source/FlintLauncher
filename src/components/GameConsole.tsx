@@ -9,6 +9,7 @@ import {
   openLogsDir,
   selectedVersion,
   setConsoleOpen,
+  showToast,
 } from "../store";
 import { Close, Folder } from "./Icons";
 
@@ -28,13 +29,25 @@ function GameConsole() {
   const status = () => {
     if (gameRunning()) return `Running · pid ${gameRunning()?.pid}`;
     if (launching()) return launchProgress().message || "Starting…";
-    return "Closed";
+    return "Not running";
   };
 
   const onScroll = () => {
     if (!body) return;
     stickToBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 36;
   };
+
+  async function copyLogs() {
+    const text = gameLogs()
+      .map((line) => `${line.time ?? ""} ${line.line}`.trim())
+      .join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Console copied to the clipboard.", "success");
+    } catch {
+      showToast("Could not copy the console.", "error");
+    }
+  }
 
   onCleanup(() => {
     stickToBottom = true;
@@ -45,7 +58,10 @@ function GameConsole() {
       <section class="game-console" aria-label="Minecraft console">
         <header class="game-console-head">
           <div class="game-console-title">
-            <span class="game-console-dot" classList={{ "game-console-dot--live": Boolean(gameRunning()) || launching() }} />
+            <span
+              class="game-console-dot"
+              classList={{ "game-console-dot--live": Boolean(gameRunning()) || launching() }}
+            />
             <strong>Minecraft console</strong>
             <span class="game-console-version">{selectedVersion()}</span>
             <span class="game-console-status">{status()}</span>
@@ -54,6 +70,14 @@ function GameConsole() {
             <button type="button" class="link-button" onClick={openLogsDir}>
               <Folder size={13} />
               Open logs
+            </button>
+            <button
+              type="button"
+              class="link-button"
+              onClick={() => void copyLogs()}
+              disabled={gameLogs().length === 0}
+            >
+              Copy
             </button>
             <button type="button" class="link-button" onClick={clearGameLogs}>
               Clear
@@ -75,7 +99,7 @@ function GameConsole() {
               <div class="game-console-empty">
                 {launching() || gameRunning()
                   ? "Waiting for the game to write its first line…"
-                  : "Launch the game to see its output here."}
+                  : "Press PLAY to launch Minecraft. Launcher messages and game output appear here."}
               </div>
             }
           >
@@ -83,11 +107,12 @@ function GameConsole() {
               {(line) => (
                 <div
                   class="game-console-line"
-                  classList={{ "game-console-line--err": line.stream === "stderr" }}
+                  classList={{
+                    "game-console-line--err": line.stream === "stderr",
+                    "game-console-line--launcher": line.stream === "launcher",
+                  }}
                 >
-                  <span class="game-console-time">
-                    {String(line.id).padStart(4, "0")}
-                  </span>
+                  <span class="game-console-time">{line.time ?? ""}</span>
                   {line.line}
                 </div>
               )}

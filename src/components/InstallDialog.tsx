@@ -4,15 +4,27 @@ import {
   installDialogOpen,
   installDone,
   installError,
+  installPaused,
   installProgress,
   installRunning,
   installVersionId,
   launchVersion,
+  pauseInstall,
+  resumeInstall,
   startInstall,
+  stopInstall,
 } from "../store";
 import Modal from "./Modal";
-import { Check, Download, Info } from "./Icons";
+import { Check, Download, Info, Pause, Stop } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  if (mb >= 10) return `${mb.toFixed(0)} MB`;
+  return `${mb.toFixed(1)} MB`;
+}
 
 function InstallDialog() {
   const title = () => {
@@ -157,12 +169,30 @@ function InstallDialog() {
                 </div>
                 <Show when={installProgress().total > 0}>
                   <div class="install-progress-count">
-                    {installProgress().current} of {installProgress().total} files
+                    {formatBytes(installProgress().current)} of {formatBytes(installProgress().total)}
                   </div>
                 </Show>
+                <div class="install-progress-actions">
+                  <button
+                    type="button"
+                    class="btn btn--ghost"
+                    onClick={() => void (installPaused() ? resumeInstall() : pauseInstall())}
+                  >
+                    <Show when={installPaused()} fallback={<Pause size={14} />}>
+                      <Download size={14} />
+                    </Show>
+                    {installPaused() ? "Resume" : "Pause"}
+                  </button>
+                  <button type="button" class="btn btn--ghost" onClick={() => void stopInstall()}>
+                    <Stop size={14} />
+                    Stop
+                  </button>
+                  <button type="button" class="btn btn--ghost" onClick={closeInstallDialog}>
+                    Hide
+                  </button>
+                </div>
                 <p class="install-state-text install-state-text--muted">
-                  Keep the launcher open while the download finishes. You can keep browsing — this
-                  window will update when it’s done.
+                  The download continues in the bar at the bottom of the launcher while you browse.
                 </p>
               </div>
             </Show>

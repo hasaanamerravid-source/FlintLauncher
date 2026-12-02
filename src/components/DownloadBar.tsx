@@ -6,15 +6,20 @@ import {
   installEta,
   installError,
   installLabel,
+  installPaused,
   installProgress,
   installRunning,
   installSpeed,
   installVersionId,
   launchVersion,
   openLogsDir,
+  pauseInstall,
+  resumeInstall,
   retryInstall,
+  stopInstall,
 } from "../store";
-import { Check, Close, Download, Info } from "./Icons";
+import { Check, Close, Download, Info, Pause, Stop } from "./Icons";
+import grassIcon from "../assets/images/icon-grass.png";
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return "0 MB";
@@ -44,6 +49,7 @@ function DownloadBar() {
 
   const message = () => {
     if (installError()) return "Download interrupted";
+    if (installPaused()) return "Paused · resume whenever you are ready";
     if (installDone()) return "Installation complete";
     const progress = installProgress();
     return progress.message || "Preparing download…";
@@ -56,28 +62,40 @@ function DownloadBar() {
         classList={{
           "download-bar--done": installDone() && !installRunning(),
           "download-bar--error": Boolean(installError()) && !installRunning(),
+          "download-bar--paused": installPaused(),
         }}
       >
         <div class="download-bar-icon">
-          <Show when={installDone() && !installRunning()} fallback={<Download size={18} />}>
+          <Show when={installDone() && !installRunning()} fallback={<img src={grassIcon} alt="" />}>
             <Check size={18} />
           </Show>
         </div>
 
         <div class="download-bar-main">
           <div class="download-bar-head">
-            <span class="download-bar-title">
-              {installRunning() ? `Downloading ${installLabel()}` : installDone() ? installLabel() : installLabel()}
-            </span>
+            <div class="download-bar-heading">
+              <span class="download-bar-eyebrow">MINECRAFT JAVA EDITION</span>
+              <span class="download-bar-title">{installLabel()}</span>
+            </div>
             <span class="download-bar-percent">
-              {installRunning() ? `${Math.round(percent())}%` : installDone() ? "Ready" : "Error"}
+              {installRunning()
+                ? installPaused()
+                  ? "PAUSED"
+                  : `${Math.round(percent())}%`
+                : installDone()
+                  ? "READY"
+                  : "ERROR"}
             </span>
           </div>
           <div
             class="progress-track progress-track--bar"
             classList={{
               "progress-track--indeterminate":
-                installRunning() && installProgress().total === 0 && installProgress().stage !== "preparing",
+                installRunning() &&
+                !installPaused() &&
+                installProgress().total === 0 &&
+                installProgress().stage !== "preparing",
+              "progress-track--paused": installPaused(),
             }}
             role="progressbar"
             aria-valuemin="0"
@@ -88,13 +106,11 @@ function DownloadBar() {
           </div>
           <div class="download-bar-meta">
             <span class="download-bar-message">{message()}</span>
-            <Show when={installRunning() && installProgress().total > 0}>
+            <Show when={installRunning() && installProgress().total > 0 && !installPaused()}>
               <span class="download-bar-stats">
                 {formatBytes(installProgress().current)} / {formatBytes(installProgress().total)}
                 <Show when={installSpeed() > 0}> · {formatBytes(installSpeed())}/s</Show>
-                <Show when={formatEta(installEta())}>
-                  {" "}· {formatEta(installEta())}
-                </Show>
+                <Show when={formatEta(installEta())}> · {formatEta(installEta())}</Show>
               </span>
             </Show>
           </div>
@@ -104,6 +120,27 @@ function DownloadBar() {
         </div>
 
         <div class="download-bar-actions">
+          <Show when={installRunning()}>
+            <button
+              type="button"
+              class="btn btn--small btn--ghost"
+              onClick={() => void (installPaused() ? resumeInstall() : pauseInstall())}
+            >
+              <Show when={installPaused()} fallback={<Pause size={13} />}>
+                <Download size={13} />
+              </Show>
+              {installPaused() ? "Resume" : "Pause"}
+            </button>
+            <button
+              type="button"
+              class="btn btn--small btn--ghost download-bar-stop"
+              onClick={() => void stopInstall()}
+              title="Stop the download and keep files already downloaded"
+            >
+              <Stop size={13} />
+              Stop
+            </button>
+          </Show>
           <Show when={installDone() && !installRunning()}>
             <button
               type="button"
@@ -126,15 +163,17 @@ function DownloadBar() {
               Logs
             </button>
           </Show>
-          <button
-            type="button"
-            class="download-bar-close"
-            title={installRunning() ? "The download keeps running in the background" : "Dismiss"}
-            onClick={dismissInstallBar}
-            aria-label="Dismiss download bar"
-          >
-            <Close size={15} />
-          </button>
+          <Show when={!installRunning()}>
+            <button
+              type="button"
+              class="download-bar-close"
+              title="Dismiss"
+              onClick={dismissInstallBar}
+              aria-label="Dismiss download bar"
+            >
+              <Close size={15} />
+            </button>
+          </Show>
         </div>
       </div>
     </Show>

@@ -1,6 +1,6 @@
 [package]
 name = "flintlauncher"
-version = "1.0.4"
+version = "1.0.5"
 description = "An offline-first Minecraft: Java Edition launcher."
 authors = ["FlintLauncher contributors"]
 edition = "2024"
@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2.3.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

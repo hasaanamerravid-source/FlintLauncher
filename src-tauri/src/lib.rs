@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use tauri::Emitter;
+use tauri_plugin_opener::OpenerExt;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -256,6 +257,76 @@ pub struct AppState {
     pub game: std::sync::Mutex<Option<GameHandle>>,
     /// True between the Play press and the JVM actually starting.
     pub launching: std::sync::atomic::AtomicBool,
+    /// Pause / stop controls for the active installation.
+    pub download: DownloadControl,
+    /// Nesting depth for installs (loader installs call the vanilla installer).
+    pub install_depth: std::sync::atomic::AtomicUsize,
+}
+
+struct InstallGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl Drop for InstallGuard<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Shared pause and cancellation flags for the active installation. The
+/// installer checks these between chunks so a stop request takes effect
+/// quickly without killing the whole app.
+#[derive(Clone, Default)]
+pub struct DownloadControl {
+    paused: Arc<std::sync::atomic::AtomicBool>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+}
+
+const DOWNLOAD_CANCELLED: &str = "__flint_download_cancelled__";
+
+impl DownloadControl {
+    fn reset(&self) {
+        self.paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        self.cancelled
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn pause(&self) {
+        self.paused.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn resume(&self) {
+        self.paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.paused
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Blocks while the download is paused. Returns an error as soon as the
+    /// user stops the installation.
+    async fn gate(&self) -> Result<(), String> {
+        loop {
+            if self.is_cancelled() {
+                return Err(DOWNLOAD_CANCELLED.to_string());
+            }
+            if !self.is_paused() {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        }
+    }
 }
 
 struct LaunchGuard<'a>(&'a std::sync::atomic::AtomicBool);
@@ -309,7 +380,22 @@ impl AppState {
                 .build()?,
             game: std::sync::Mutex::new(None),
             launching: std::sync::atomic::AtomicBool::new(false),
+            download: DownloadControl::default(),
+            install_depth: std::sync::atomic::AtomicUsize::new(0),
         })
+    }
+
+    /// Starts an install scope. The outermost install resets pause/stop state;
+    /// nested installs (a loader installing its base version) share it.
+    fn begin_install(&self) -> InstallGuard<'_> {
+        if self
+            .install_depth
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            == 0
+        {
+            self.download.reset();
+        }
+        InstallGuard(&self.install_depth)
     }
 }
 
@@ -378,17 +464,52 @@ async fn get_game_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<String, 
 }
 
 #[tauri::command(rename_all = "snake_case")]
-async fn set_game_dir(state: tauri::State<'_, Arc<AppState>>, dir: String) -> Result<(), String> {
-    let path = PathBuf::from(&dir);
-    fs::create_dir_all(&path).map_err(|e| e.to_string())?;
-    let mut g = state.game_dir.write().await;
-    *g = path.clone();
-    drop(g);
-    // Persist the choice.
-    let json = serde_json::to_string(&serde_json::json!({ "game_dir": dir }))
-        .map_err(|e| e.to_string())?;
-    let _ = fs::write(config_path(), json);
-    Ok(())
+async fn set_game_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    dir: String,
+) -> Result<String, String> {
+    let mut raw = dir.trim().to_string();
+    if raw.is_empty() {
+        return Err("Choose a folder for Minecraft files.".to_string());
+    }
+    // Accept the `~` shorthand people naturally type in a path field.
+    if raw == "~" || raw.starts_with("~/") {
+        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+            let rest = raw.trim_start_matches('~').trim_start_matches(['/', '\\']);
+            raw = PathBuf::from(home).join(rest).to_string_lossy().to_string();
+        }
+    }
+    let mut path = PathBuf::from(&raw);
+    if !path.is_absolute() {
+        path = std::env::current_dir()
+            .map_err(|e| format!("Could not resolve that folder: {}", e))?
+            .join(path);
+    }
+    if path.exists() && !path.is_dir() {
+        return Err("That path is a file. Choose a folder instead.".to_string());
+    }
+    fs::create_dir_all(&path).map_err(|e| format!("Could not create that folder: {}", e))?;
+    // Fail early with a clear message when the folder is read-only.
+    let probe = path.join(".flint-write-test");
+    fs::write(&probe, b"ok").map_err(|e| format!("That folder is not writable: {}", e))?;
+    let _ = fs::remove_file(&probe);
+
+    {
+        let mut g = state.game_dir.write().await;
+        *g = path.clone();
+    }
+
+    // Persist the choice. Make sure the config's parent exists first.
+    let config = config_path();
+    if let Some(parent) = config.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let json = serde_json::to_string(&serde_json::json!({
+        "game_dir": path.to_string_lossy(),
+    }))
+    .map_err(|e| e.to_string())?;
+    fs::write(&config, json).map_err(|e| format!("Could not save the folder choice: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -579,6 +700,7 @@ async fn install_loader_version(
 ) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
+    let download = state.download.clone();
     let ver_dir = versions_dir(&game_dir).join(&version_id);
     fs::create_dir_all(&ver_dir).map_err(|e| e.to_string())?;
 
@@ -650,6 +772,7 @@ async fn install_loader_version(
                                 Some(artifact.size),
                                 Some(&artifact.sha1),
                                 None,
+                                Some(&download),
                             )
                             .await?;
                         }
@@ -665,6 +788,7 @@ async fn install_loader_version(
                                     Some(dl.size),
                                     Some(&dl.sha1),
                                     None,
+                                    Some(&download),
                                 )
                                 .await?;
                             }
@@ -677,8 +801,16 @@ async fn install_loader_version(
                         let dest = libraries_dir(&game_dir).join(&path);
                         if !dest.exists() {
                             let url = format!("{}/{}", base.trim_end_matches('/'), path);
-                            download_file(&http, &url, &dest, lib.size, lib.sha1.as_deref(), None)
-                                .await?;
+                            download_file(
+                                &http,
+                                &url,
+                                &dest,
+                                lib.size,
+                                lib.sha1.as_deref(),
+                                None,
+                                Some(&download),
+                            )
+                            .await?;
                         }
                     }
                 }
@@ -706,7 +838,16 @@ async fn install_loader_version(
             };
             let installer_path = ver_dir.join("installer.jar");
             emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
-            download_file(&http, &installer_url, &installer_path, None, None, None).await?;
+            download_file(
+                &http,
+                &installer_url,
+                &installer_path,
+                None,
+                None,
+                None,
+                Some(&download),
+            )
+            .await?;
 
             // Ensure base Minecraft is installed first.
             let _ = install_version(state, app.clone(), base_version.clone()).await;
@@ -972,6 +1113,16 @@ async fn launch_game(
     }
     let _launch_guard = LaunchGuard(&state.launching);
     emit_launch(&app, "preparing", "Checking installation…", 6);
+    emit_game_log(
+        &app,
+        &request.version_id,
+        "launcher",
+        &format!(
+            "FlintLauncher {} · Minecraft {}",
+            env!("CARGO_PKG_VERSION"),
+            request.version_id
+        ),
+    );
     // Resolve game directory (owned String) and drop the read guard promptly.
     let game_dir: String = {
         let dir = state.game_dir.read().await;
@@ -1275,6 +1426,18 @@ async fn launch_game(
     let use_argfile = false;
 
     let mut command = Command::new(java_binary());
+    emit_game_log(
+        &app,
+        &request.version_id,
+        "launcher",
+        &format!("Java runtime: {}", java_binary().display()),
+    );
+    emit_game_log(
+        &app,
+        &request.version_id,
+        "launcher",
+        &format!("Game directory: {}", game_dir_path.display()),
+    );
     if use_argfile {
         let argfile = version_dir.join("launch-args.txt");
         let mut content = String::new();
@@ -1343,6 +1506,15 @@ async fn launch_game(
         "game-started",
         serde_json::json!({ "version_id": request.version_id, "pid": pid }),
     );
+    emit_game_log(
+        &app,
+        &request.version_id,
+        "launcher",
+        &format!(
+            "Minecraft process started (pid {}). Waiting for output…",
+            pid
+        ),
+    );
     emit_launch(&app, "started", "Minecraft is starting…", 100);
 
     // Reap the process so the launcher knows when the game closes.
@@ -1356,11 +1528,21 @@ async fn launch_game(
                 *slot = None;
             }
         }
+        let code = status.ok().and_then(|status| status.code());
+        emit_game_log(
+            &app_for_thread,
+            &version_for_thread,
+            "launcher",
+            &match code {
+                Some(code) => format!("Minecraft exited with code {}.", code),
+                None => "Minecraft exited.".to_string(),
+            },
+        );
         let _ = app_for_thread.emit(
             "game-exited",
             serde_json::json!({
                 "version_id": version_for_thread,
-                "code": status.ok().and_then(|status| status.code()),
+                "code": code,
             }),
         );
     });
@@ -1511,6 +1693,20 @@ fn emit_launch(app: &tauri::AppHandle, stage: &str, message: &str, percent: u8) 
     );
 }
 
+/// Writes a launcher message to the in-app console. Keeping these lines in the
+/// same event stream as the game output means the console is useful even when
+/// the game fails before it can print anything.
+fn emit_game_log(app: &tauri::AppHandle, version_id: &str, stream: &str, line: &str) {
+    let _ = app.emit(
+        "game-log",
+        serde_json::json!({
+            "version_id": version_id,
+            "stream": stream,
+            "line": line,
+        }),
+    );
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn game_status(state: tauri::State<'_, Arc<AppState>>) -> Result<Option<GameStatus>, String> {
     let slot = state
@@ -1523,13 +1719,58 @@ async fn game_status(state: tauri::State<'_, Arc<AppState>>) -> Result<Option<Ga
     }))
 }
 
-/// Creates (if needed) and returns the logs folder so the UI can open it.
+/// Creates (if needed) and opens the logs folder. Opening from Rust bypasses
+/// the frontend opener scope, which otherwise rejects arbitrary game paths.
 #[tauri::command(rename_all = "snake_case")]
-async fn open_logs_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+async fn open_logs_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let logs = game_dir.join("logs");
     fs::create_dir_all(&logs).map_err(|e| format!("Could not create the logs folder: {}", e))?;
+    app.opener()
+        .open_path(logs.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Could not open the logs folder: {}", e))?;
     Ok(logs.to_string_lossy().to_string())
+}
+
+/// Opens the game directory from the backend so the opener scope cannot block
+/// a user-chosen folder.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_game_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    fs::create_dir_all(&game_dir).map_err(|e| format!("Could not open the game folder: {}", e))?;
+    app.opener()
+        .open_path(game_dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Could not open the game folder: {}", e))?;
+    Ok(game_dir.to_string_lossy().to_string())
+}
+
+/// Opens one installed version's folder.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_version_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+) -> Result<String, String> {
+    if version_id.is_empty()
+        || version_id.contains("..")
+        || version_id.contains('/')
+        || version_id.contains('\\')
+    {
+        return Err("Invalid version id.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = versions_dir(&game_dir).join(&version_id);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not open the version folder: {}", e))?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Could not open the version folder: {}", e))?;
+    Ok(dir.to_string_lossy().to_string())
 }
 
 /// Each version declares the Java runtime it needs. 26.3, for example, uses
@@ -2136,9 +2377,14 @@ async fn download_file(
     expected_size: Option<u64>,
     expected_sha1: Option<&str>,
     progress: Option<&DlProgress>,
+    control: Option<&DownloadControl>,
 ) -> Result<u64, String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+
+    if let Some(control) = control {
+        control.gate().await?;
     }
 
     // Reuse a complete file from an earlier attempt. A zero-byte or
@@ -2197,13 +2443,17 @@ async fn download_file(
             expected_size,
             expected_sha1,
             progress,
+            control,
         )
         .await
         {
             Ok(bytes) => return Ok(bytes),
             Err(error) => {
-                last_error = error;
                 let _ = fs::remove_file(&temp_path);
+                if error == DOWNLOAD_CANCELLED {
+                    return Err(error);
+                }
+                last_error = error;
             }
         }
     }
@@ -2218,7 +2468,11 @@ async fn download_file_once(
     expected_size: Option<u64>,
     expected_sha1: Option<&str>,
     progress: Option<&DlProgress>,
+    control: Option<&DownloadControl>,
 ) -> Result<u64, String> {
+    if let Some(control) = control {
+        control.gate().await?;
+    }
     let mut response = client
         .get(url)
         .send()
@@ -2235,6 +2489,9 @@ async fn download_file_once(
     let mut last_emit = std::time::Instant::now();
 
     loop {
+        if let Some(control) = control {
+            control.gate().await?;
+        }
         // A connection that stops sending data must not hang the installer
         // forever. Abort after a minute without a chunk and let the retry
         // wrapper try again.
@@ -2334,6 +2591,11 @@ async fn install_version(
 ) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
+    let download = state.download.clone();
+    // A new install starts with a clean pause/stop state. Nested installs
+    // (a loader installing its base game) share the outer scope.
+    let state_ref = state.inner().clone();
+    let _install_guard = state_ref.begin_install();
 
     if version_id.contains("..") || version_id.contains('/') || version_id.contains('\\') {
         return Err("Invalid version id.".to_string());
@@ -2431,6 +2693,7 @@ async fn install_version(
         Some(asset_index.size),
         Some(&asset_index.sha1),
         None,
+        Some(&download),
     )
     .await?;
 
@@ -2449,6 +2712,7 @@ async fn install_version(
                         Some(file.size),
                         Some(&file.sha1),
                         None,
+                        Some(&download),
                     )
                     .await;
                 }
@@ -2532,6 +2796,7 @@ async fn install_version(
             total,
             shared: None,
         }),
+        Some(&download),
     )
     .await?;
 
@@ -2562,6 +2827,7 @@ async fn install_version(
                     total,
                     shared: None,
                 }),
+                Some(&download),
             )
             .await?;
             if maven_classifier(lib).is_some() {
@@ -2592,6 +2858,7 @@ async fn install_version(
                     total,
                     shared: None,
                 }),
+                Some(&download),
             )
             .await?;
             extract_natives(&destination, &natives_dir)?;
@@ -2621,6 +2888,10 @@ async fn install_version(
     // moves smoothly instead of jumping once per file.
     let asset_bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
     loop {
+        if download.is_cancelled() {
+            tasks.abort_all();
+            break;
+        }
         while tasks.len() < concurrency && next_asset < asset_objects.len() {
             let (hash, prefix, size) = asset_objects[next_asset].clone();
             next_asset += 1;
@@ -2630,6 +2901,7 @@ async fn install_version(
                 prefix, hash
             );
             let client = http.clone();
+            let control = download.clone();
             let progress = DlProgress {
                 app: app.clone(),
                 stage: "assets".to_string(),
@@ -2650,6 +2922,7 @@ async fn install_version(
                     Some(size),
                     Some(&hash),
                     Some(&progress),
+                    Some(&control),
                 )
                 .await;
                 (size, result)
@@ -2692,6 +2965,9 @@ async fn install_version(
             asset_failures
         ));
     }
+    if download.is_cancelled() {
+        return Err(DOWNLOAD_CANCELLED.to_string());
+    }
 
     // 7. Pre-1.6 versions read a flat `assets/<name>/...` tree instead of the
     // hashed object store. Build a virtual copy from the index.
@@ -2721,6 +2997,9 @@ async fn install_version(
     }
 
     // Write the version JSON last, so a partial download never looks installed.
+    if download.is_cancelled() {
+        return Err(DOWNLOAD_CANCELLED.to_string());
+    }
     fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
         .map_err(|e| e.to_string())?;
 
@@ -2732,6 +3011,29 @@ async fn install_version(
         total,
     );
     Ok(format!("Installed Minecraft {}", version_id))
+}
+
+/// Pauses the active installation between chunks. Files already downloaded
+/// are kept, so resuming picks up where it left off.
+#[tauri::command(rename_all = "snake_case")]
+async fn pause_install(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.download.pause();
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn resume_install(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.download.resume();
+    Ok(())
+}
+
+/// Stops the active installation. The installer removes its temporary files
+/// and returns without writing the version JSON, so the version stays marked
+/// as not installed.
+#[tauri::command(rename_all = "snake_case")]
+async fn cancel_install(state: tauri::State<'_, Arc<AppState>>) -> Result<(), String> {
+    state.download.cancel();
+    Ok(())
 }
 
 /// Removes an installed version folder. Shared libraries and assets are kept
@@ -2964,7 +3266,7 @@ async fn search_mods(
         .get(url)
         .header(
             "User-Agent",
-            "FlintLauncher/1.0.4 (github.com/hasaanamerravid-source/FlintLauncher)",
+            "FlintLauncher/1.0.5 (github.com/hasaanamerravid-source/FlintLauncher)",
         )
         .send()
         .await
@@ -3047,7 +3349,7 @@ async fn modrinth_versions_for(
     }
     let text = client
         .get(url)
-        .header("User-Agent", "FlintLauncher/1.0.4")
+        .header("User-Agent", "FlintLauncher/1.0.5")
         .send()
         .await
         .map_err(|e| format!("Could not reach Modrinth: {}", e))?
@@ -3332,6 +3634,7 @@ async fn install_mod(
                 total: expected_size.max(1),
                 shared: None,
             }),
+            None,
         )
         .await?;
         installed_files.push(file_name);
@@ -3354,7 +3657,7 @@ async fn install_mod(
             let url = format!("https://api.modrinth.com/v2/version/{}", id);
             let text = http
                 .get(url)
-                .header("User-Agent", "FlintLauncher/1.0.4")
+                .header("User-Agent", "FlintLauncher/1.0.5")
                 .send()
                 .await
                 .map_err(|e| e.to_string())?
@@ -3393,6 +3696,7 @@ async fn install_mod(
                 total: version.file.size.max(1),
                 shared: None,
             }),
+            None,
         )
         .await?;
         progress_index += 1;
@@ -3420,6 +3724,7 @@ fn restart_app(app: tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Arc::new(AppState::new().unwrap_or_else(|_| {
             // Fall back to a temp directory so the app still launches.
@@ -3430,6 +3735,8 @@ pub fn run() {
                 http: reqwest::Client::new(),
                 game: std::sync::Mutex::new(None),
                 launching: std::sync::atomic::AtomicBool::new(false),
+                download: DownloadControl::default(),
+                install_depth: std::sync::atomic::AtomicUsize::new(0),
             }
         })))
         .invoke_handler(tauri::generate_handler![
@@ -3452,8 +3759,13 @@ pub fn run() {
             check_java_installed,
             install_version,
             install_loader_version,
+            pause_install,
+            resume_install,
+            cancel_install,
             uninstall_version,
             open_logs_dir,
+            open_game_dir,
+            open_version_dir,
             search_mods,
             install_mod,
             list_mods_dir,

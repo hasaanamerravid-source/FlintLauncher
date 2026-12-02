@@ -4,6 +4,7 @@ import {
   installedVersions,
   installationIcons,
   isInstalledCached,
+  KNOWN_VERSIONS,
   launching,
   launchVersion,
   openGameDir,
@@ -58,7 +59,21 @@ function InstallationsTab() {
       if (allVersions().length === 0) {
         setLoadingVersions(true);
         void fetchVersionManifest().then((m) => {
-          if (m) setAllVersions(m.versions);
+          if (m) {
+            setAllVersions(m.versions);
+          } else {
+            // Offline: still offer the known latest release and snapshot so
+            // the picker is never empty. The custom version field remains.
+            setAllVersions(
+              KNOWN_VERSIONS.map((v) => ({
+                id: v.id,
+                type: v.type as McVersion["type"],
+                url: "",
+                time: "",
+                release_time: "",
+              })),
+            );
+          }
           setLoadingVersions(false);
         });
       }

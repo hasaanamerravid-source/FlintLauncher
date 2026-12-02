@@ -16,7 +16,6 @@ import Sidebar from "./components/Sidebar";
 import JavaTabs from "./components/JavaTabs";
 import PlayTab from "./components/PlayTab";
 import InstallationsTab from "./components/InstallationsTab";
-import ModsTab from "./components/ModsTab";
 import RealmsTab from "./components/RealmsTab";
 import SkinsTab from "./components/SkinsTab";
 import PatchNotesTab from "./components/PatchNotesTab";
@@ -67,9 +66,6 @@ function App() {
               </Match>
               <Match when={currentTab() === "installations"}>
                 <InstallationsTab />
-              </Match>
-              <Match when={currentTab() === "mods"}>
-                <ModsTab />
               </Match>
               <Match when={currentTab() === "realms"}>
                 <RealmsTab />

@@ -1,4 +1,5 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   APP_VERSION,
   GITHUB_URL,
@@ -7,7 +8,6 @@ import {
   accentColor,
   checkJava,
   consoleOpen,
-  curseforgeKey,
   customResolution,
   gameDir,
   javaInstalled,
@@ -24,9 +24,9 @@ import {
   selectedVersion,
   setAccountMenuOpen,
   setConsoleOpen,
+  setError,
   showNews,
   updateAccentColor,
-  updateCurseforgeKey,
   updateCustomResolution,
   updateOptimizeJvm,
   updateReduceMotion,
@@ -43,7 +43,6 @@ import steve from "../assets/images/steve.png";
 
 function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
-  const [keyInput, setKeyInput] = createSignal(curseforgeKey());
   const [widthInput, setWidthInput] = createSignal(String(resolutionWidth()));
   const [heightInput, setHeightInput] = createSignal(String(resolutionHeight()));
 
@@ -56,10 +55,6 @@ function SettingsTab() {
     setHeightInput(String(resolutionHeight()));
   });
 
-  createEffect(() => {
-    setKeyInput(curseforgeKey());
-  });
-
   const memoryLabel = () => {
     const value = memoryMb();
     const gb = value / 1024;
@@ -70,6 +65,23 @@ function SettingsTab() {
     event.preventDefault();
     const trimmed = dirInput().trim();
     if (trimmed) void setGameDirectory(trimmed);
+  }
+
+  async function browseDirectory() {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Choose a folder for Minecraft files",
+      });
+      if (typeof selected === "string" && selected) {
+        setDirInput(selected);
+        void setGameDirectory(selected);
+      }
+    } catch (e) {
+      // The dialog plugin reports a string error; surface it in the banner.
+      setError(String(e));
+    }
   }
 
   return (
@@ -95,7 +107,7 @@ function SettingsTab() {
           <div class="settings-inline">
             <input
               id="game-directory"
-              class="text-input"
+              class="text-input settings-path-input"
               value={dirInput()}
               spellcheck={false}
               onInput={(event) => setDirInput(event.currentTarget.value)}
@@ -106,6 +118,9 @@ function SettingsTab() {
               disabled={!dirInput().trim() || dirInput().trim() === gameDir()}
             >
               Save
+            </button>
+            <button type="button" class="btn btn--ghost" onClick={() => void browseDirectory()}>
+              Browse…
             </button>
             <button type="button" class="btn btn--ghost" onClick={openGameDir}>
               <Folder size={15} />
@@ -125,16 +140,43 @@ function SettingsTab() {
             </label>
             <span class="settings-value">{memoryLabel()}</span>
           </div>
-          <input
-            id="memory"
-            class="range-input"
-            type="range"
-            min="1024"
-            max="16384"
-            step="512"
-            value={memoryMb()}
-            onInput={(event) => setMemoryMb(Number(event.currentTarget.value))}
-          />
+          <div class="ram-slider">
+            <div
+              class="ram-slider-fill"
+              style={{
+                width: `${((memoryMb() - 1024) / (16384 - 1024)) * 100}%`,
+              }}
+            />
+            <input
+              id="memory"
+              class="range-input"
+              type="range"
+              min="1024"
+              max="16384"
+              step="512"
+              value={memoryMb()}
+              onInput={(event) => setMemoryMb(Number(event.currentTarget.value))}
+            />
+          </div>
+          <div class="ram-scale" aria-hidden="true">
+            <span>1 GB</span>
+            <span>8 GB</span>
+            <span>16 GB</span>
+          </div>
+          <div class="ram-presets">
+            <For each={[2048, 4096, 8192, 16384]}>
+              {(value) => (
+                <button
+                  type="button"
+                  class="ram-preset"
+                  classList={{ "ram-preset--active": memoryMb() === value }}
+                  onClick={() => setMemoryMb(value)}
+                >
+                  {value / 1024} GB
+                </button>
+              )}
+            </For>
+          </div>
           <p class="field-hint">
             2 GB is enough for vanilla Minecraft. Increase it if you use large worlds or many mods.
           </p>
@@ -271,7 +313,7 @@ function SettingsTab() {
             <span>Used for buttons and highlights.</span>
           </div>
           <div class="color-swatches">
-            <For each={["#3b82f6", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#ec4899"]}>
+            <For each={["#3c8527", "#3b82f6", "#f59e0b", "#ef4444", "#a855f7", "#ec4899"]}>
               {(color) => (
                 <button
                   type="button"
@@ -336,41 +378,6 @@ function SettingsTab() {
               )}
             </For>
           </div>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <div class="settings-section-head">
-          <h2>Mods</h2>
-          <p>Connect CurseForge, or use Modrinth without a key.</p>
-        </div>
-        <div class="settings-field">
-          <label class="field-label" for="curseforge-key">
-            CURSEFORGE API KEY
-          </label>
-          <div class="settings-inline">
-            <input
-              id="curseforge-key"
-              class="text-input"
-              type="password"
-              placeholder="Paste your CurseForge API key"
-              value={keyInput()}
-              spellcheck={false}
-              onInput={(event) => setKeyInput(event.currentTarget.value)}
-            />
-            <button
-              type="button"
-              class="btn btn--ghost"
-              disabled={keyInput().trim() === curseforgeKey()}
-              onClick={() => updateCurseforgeKey(keyInput().trim())}
-            >
-              Save
-            </button>
-          </div>
-          <p class="field-hint">
-            CurseForge requires a free key from console.curseforge.com. Modrinth works without one.
-            The key is stored only on this device.
-          </p>
         </div>
       </section>
 

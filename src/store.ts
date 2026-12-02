@@ -1,7 +1,7 @@
 import { createSignal } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { openPath, openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import type {
   Profile,
   LaunchResult,
@@ -11,16 +11,16 @@ import type {
   LaunchProgress,
   GameStatus,
   GameLogLine,
-  ModHit,
-  ModEntry,
   Tab,
 } from "./types";
 import classicWallpaper from "./assets/images/hero-chase-the-skies.jpg";
-import sunsetWallpaper from "./assets/images/wallpaper-sunset.svg";
-import auroraWallpaper from "./assets/images/wallpaper-aurora.svg";
-import jungleWallpaper from "./assets/images/wallpaper-jungle.svg";
+import islandWallpaper from "./assets/images/wallpaper-island.jpg";
+import caveWallpaper from "./assets/images/wallpaper-cave.jpg";
+import oceanWallpaper from "./assets/images/wallpaper-ocean.jpg";
+import mineshaftWallpaper from "./assets/images/wallpaper-mineshaft.jpg";
+import mangroveWallpaper from "./assets/images/wallpaper-mangrove.jpg";
 
-export const APP_VERSION = "1.0.4";
+export const APP_VERSION = "1.0.5";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -93,7 +93,6 @@ interface FlintSettings {
   resolutionWidth: number;
   resolutionHeight: number;
   wallpaper: string;
-  curseforgeKey: string;
 }
 
 export interface Wallpaper {
@@ -104,9 +103,11 @@ export interface Wallpaper {
 
 export const WALLPAPERS: Wallpaper[] = [
   { id: "classic", name: "Chase the Skies", src: classicWallpaper },
-  { id: "sunset", name: "Sunset Valley", src: sunsetWallpaper },
-  { id: "aurora", name: "Aurora Peaks", src: auroraWallpaper },
-  { id: "jungle", name: "Jungle Falls", src: jungleWallpaper },
+  { id: "island", name: "Island Base", src: islandWallpaper },
+  { id: "cave", name: "Glowing Cave", src: caveWallpaper },
+  { id: "ocean", name: "Warm Ocean", src: oceanWallpaper },
+  { id: "mineshaft", name: "Mineshaft", src: mineshaftWallpaper },
+  { id: "mangrove", name: "Mangrove Swamp", src: mangroveWallpaper },
 ];
 
 function loadSettings(): FlintSettings {
@@ -121,7 +122,7 @@ function loadSettings(): FlintSettings {
 
 function defaultSettings(): FlintSettings {
   return {
-    accentColor: "#3b82f6",
+    accentColor: "#3c8527",
     reduceMotion: false,
     showNews: true,
     installationIcons: {},
@@ -130,7 +131,6 @@ function defaultSettings(): FlintSettings {
     resolutionWidth: 1280,
     resolutionHeight: 720,
     wallpaper: "classic",
-    curseforgeKey: "",
   };
 }
 
@@ -152,7 +152,6 @@ export const [resolutionHeight, setResolutionHeightSignal] = createSignal(
   initialSettings.resolutionHeight,
 );
 export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wallpaper);
-export const [curseforgeKey, setCurseforgeKeySignal] = createSignal(initialSettings.curseforgeKey);
 
 function persistSettings() {
   const payload: FlintSettings = {
@@ -165,7 +164,6 @@ function persistSettings() {
     resolutionWidth: resolutionWidth(),
     resolutionHeight: resolutionHeight(),
     wallpaper: wallpaper(),
-    curseforgeKey: curseforgeKey(),
   };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
@@ -215,11 +213,6 @@ export function updateResolution(width: number, height: number) {
 
 export function updateWallpaper(id: string) {
   setWallpaperSignal(id);
-  persistSettings();
-}
-
-export function updateCurseforgeKey(key: string) {
-  setCurseforgeKeySignal(key);
   persistSettings();
 }
 
@@ -304,6 +297,7 @@ export const [installSpeed, setInstallSpeed] = createSignal(0);
 export const [installEta, setInstallEta] = createSignal<number | null>(null);
 export const [installBarDismissed, setInstallBarDismissed] = createSignal(false);
 export const [installLabel, setInstallLabel] = createSignal("");
+export const [installPaused, setInstallPaused] = createSignal(false);
 
 function watchProgress() {
   let lastCurrent = 0;
@@ -327,12 +321,45 @@ function watchProgress() {
 
 export function dismissInstallBar() {
   if (installRunning()) {
-    showToast("The download keeps going in the background.", "info");
+    showToast("The download keeps going in the background. Use Stop to cancel it.", "info");
     return;
   }
   setInstallBarDismissed(true);
   setInstallDone(false);
   setInstallError(null);
+}
+
+export async function pauseInstall() {
+  if (!installRunning() || installPaused()) return;
+  try {
+    await invoke("pause_install");
+    setInstallPaused(true);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function resumeInstall() {
+  if (!installRunning() || !installPaused()) return;
+  try {
+    await invoke("resume_install");
+    setInstallPaused(false);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function stopInstall() {
+  if (!installRunning()) return;
+  try {
+    await invoke("cancel_install");
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export function isInstallCancelled(error: string): boolean {
+  return error.includes("__flint_download_cancelled__");
 }
 
 export function retryInstall() {
@@ -407,10 +434,7 @@ export function openInstallDialog(versionId?: string) {
 }
 
 export function closeInstallDialog() {
-  if (installRunning()) {
-    showToast("Keep the launcher open until the download finishes.", "info");
-    return;
-  }
+  // The download lives in the bottom bar, so hiding this window never stops it.
   setInstallDialogOpen(false);
 }
 
@@ -423,6 +447,7 @@ export async function startInstall() {
   setInstallDone(false);
   setInstallError(null);
   setInstallBarDismissed(false);
+  setInstallPaused(false);
   setInstallLabel(`Minecraft ${versionId}`);
   setInstallSpeed(0);
   setInstallEta(null);
@@ -453,11 +478,20 @@ export async function startInstall() {
     showToast(`Minecraft ${versionId} is installed.`, "success");
   } catch (e) {
     const details = String(e);
-    setInstallError({ summary: explainInstallError(details), details });
+    if (isInstallCancelled(details)) {
+      setInstallDone(false);
+      setInstallError(null);
+      setInstallProgress(emptyProgress());
+      setInstallBarDismissed(true);
+      showToast("Download stopped. Files already downloaded will be reused next time.", "info");
+    } else {
+      setInstallError({ summary: explainInstallError(details), details });
+    }
     setInstallSpeed(0);
     setInstallEta(null);
   } finally {
     setInstallRunning(false);
+    setInstallPaused(false);
     unlisten?.();
   }
 }
@@ -553,9 +587,10 @@ export async function fetchGameDir() {
 
 export async function setGameDirectory(dir: string) {
   try {
-    await invoke("set_game_dir", { dir });
-    setGameDir(dir);
+    const updated = await invoke<string>("set_game_dir", { dir });
+    setGameDir(updated);
     await refreshInstalledVersions();
+    await refreshSelectedInstalled();
     await reloadProfiles();
     void checkJava();
     showToast("Game directory updated.", "success");
@@ -659,6 +694,49 @@ async function ensureProfile(): Promise<Profile | null> {
 // Launching
 // ---------------------------------------------------------------------------
 
+// Game output can arrive hundreds of lines per second during startup. Buffer
+// it and flush once per frame-ish tick so Solid only re-renders the console a
+// few times per second instead of once per line.
+let pendingGameLogs: Omit<GameLogLine, "id">[] = [];
+let gameLogTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+let nextGameLogId = 1;
+
+function flushGameLogs() {
+  if (gameLogTimer !== null) {
+    globalThis.clearTimeout(gameLogTimer);
+    gameLogTimer = null;
+  }
+  if (pendingGameLogs.length === 0) return;
+  const batch = pendingGameLogs;
+  pendingGameLogs = [];
+  const time = new Date().toLocaleTimeString([], { hour12: false });
+  setGameLogs((previous) => {
+    const next = previous.concat(
+      batch.map((line) => ({ ...line, time, id: nextGameLogId++ })),
+    );
+    return next.length > 600 ? next.slice(next.length - 600) : next;
+  });
+}
+
+export function appendGameLog(
+  line: string,
+  stream: GameLogLine["stream"] = "launcher",
+  versionId?: string,
+) {
+  pendingGameLogs.push({
+    version_id: versionId || selectedVersion(),
+    stream,
+    line,
+  });
+  if (pendingGameLogs.length >= 250) {
+    flushGameLogs();
+    return;
+  }
+  if (gameLogTimer === null) {
+    gameLogTimer = globalThis.setTimeout(flushGameLogs, 80);
+  }
+}
+
 export async function playSelected() {
   await launchVersion(selectedVersion());
 }
@@ -674,12 +752,22 @@ export async function launchVersion(versionId: string) {
   const installed = await detectInstalled(versionId);
   setSelectedInstalled(installed);
   if (!installed) {
+    appendGameLog(
+      `Minecraft ${versionId} is not installed yet. Confirm the download to continue.`,
+      "launcher",
+      versionId,
+    );
     openInstallDialog(versionId);
     return;
   }
 
   const active = await ensureProfile();
   if (!active) {
+    appendGameLog(
+      "Could not create an offline profile. Check the game directory permissions.",
+      "stderr",
+      versionId,
+    );
     setError("Could not create an offline profile. Check the game directory permissions.");
     return;
   }
@@ -687,16 +775,19 @@ export async function launchVersion(versionId: string) {
   const hasJava = await checkJava(versionId);
   if (!hasJava) {
     const required = javaStatus()?.required_major ?? 8;
-    setError(
-      `Java ${required} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required} and make sure \`java\` is on your PATH, then try again.`,
-    );
+    const message = `Java ${required} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required} and make sure \`java\` is on your PATH, then try again.`;
+    appendGameLog(message, "stderr", versionId);
+    setError(message);
     showToast("A compatible Java runtime is required to launch this version.", "error");
     return;
   }
 
+  clearGameLogs();
   setLaunching(true);
   setConsoleOpen(true);
+  appendGameLog(`Preparing to launch Minecraft ${versionId}…`, "launcher", versionId);
   setLaunchProgress({ stage: "preparing", message: "Preparing to launch…", percent: 2 });
+  let started = false;
   try {
     const result = await invoke<LaunchResult>("launch_game", {
       request: {
@@ -711,18 +802,25 @@ export async function launchVersion(versionId: string) {
       },
     });
     if (result.success) {
+      started = true;
       showToast(result.message || "Minecraft is starting…", "success");
       // The bar is picked up by game-started; keep the console available.
       setConsoleOpen(true);
     } else {
-      setError(result.message || "Minecraft could not be started.");
+      const message = result.message || "Minecraft could not be started.";
+      appendGameLog(message, "stderr", versionId);
+      setError(message);
       setLaunchProgress({ stage: "", message: "", percent: 0 });
+      setConsoleOpen(true);
     }
   } catch (e) {
-    setError(String(e));
+    const message = String(e);
+    appendGameLog(`Launch failed: ${message}`, "stderr", versionId);
+    setError(message);
     setLaunchProgress({ stage: "", message: "", percent: 0 });
+    setConsoleOpen(true);
   } finally {
-    setLaunching(false);
+    if (!started) setLaunching(false);
   }
 }
 
@@ -763,11 +861,7 @@ export async function initGameEvents(): Promise<() => void> {
   );
   unlisteners.push(
     await listen<Omit<GameLogLine, "id">>("game-log", (event) => {
-      setGameLogs((previous) => {
-        const next = [...previous, { ...event.payload, id: previous.length + 1 }];
-        // The console only needs the recent tail.
-        return next.length > 600 ? next.slice(next.length - 600) : next;
-      });
+      appendGameLog(event.payload.line, event.payload.stream, event.payload.version_id);
     }),
   );
   await refreshGameStatus();
@@ -775,6 +869,12 @@ export async function initGameEvents(): Promise<() => void> {
 }
 
 export function clearGameLogs() {
+  pendingGameLogs = [];
+  if (gameLogTimer !== null) {
+    globalThis.clearTimeout(gameLogTimer);
+    gameLogTimer = null;
+  }
+  nextGameLogId = 1;
   setGameLogs([]);
 }
 
@@ -783,27 +883,16 @@ export function clearGameLogs() {
 // ---------------------------------------------------------------------------
 
 export async function openGameDir() {
-  const dir = gameDir();
-  if (!dir) {
-    showToast("Game directory is not available.", "error");
-    return;
-  }
   try {
-    await openPath(dir);
+    await invoke("open_game_dir");
   } catch (e) {
     setError(String(e));
   }
 }
 
 export async function openVersionDir(versionId: string) {
-  const dir = gameDir();
-  if (!dir) {
-    showToast("Game directory is not available.", "error");
-    return;
-  }
-  const joined = `${dir.replace(/[\\/]+$/, "")}/versions/${versionId}`;
   try {
-    await openPath(joined);
+    await invoke("open_version_dir", { version_id: versionId });
   } catch (e) {
     setError(String(e));
   }
@@ -811,8 +900,7 @@ export async function openVersionDir(versionId: string) {
 
 export async function openLogsDir() {
   try {
-    const logs = await invoke<string>("open_logs_dir");
-    await openPath(logs);
+    await invoke("open_logs_dir");
   } catch (e) {
     setError(String(e));
   }
@@ -829,78 +917,8 @@ export async function uninstallVersion(versionId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Mods
+// Links
 // ---------------------------------------------------------------------------
-
-export const [modResults, setModResults] = createSignal<ModHit[]>([]);
-export const [modSearching, setModSearching] = createSignal(false);
-export const [modInstalling, setModInstalling] = createSignal<string | null>(null);
-export const [installedMods, setInstalledMods] = createSignal<ModEntry[]>([]);
-export const [modSource, setModSource] = createSignal<"modrinth" | "curseforge">("modrinth");
-
-export async function searchMods(query: string, gameVersion: string, loader: string) {
-  setModSearching(true);
-  try {
-    const hits = await invoke<ModHit[]>("search_mods", {
-      source: modSource(),
-      query,
-      game_version: gameVersion,
-      loader,
-      api_key: modSource() === "curseforge" ? curseforgeKey() : undefined,
-      offset: 0,
-    });
-    setModResults(hits);
-  } catch (e) {
-    setModResults([]);
-    setError(String(e));
-  } finally {
-    setModSearching(false);
-  }
-}
-
-export async function refreshInstalledMods() {
-  try {
-    setInstalledMods(await invoke<ModEntry[]>("list_mods_dir"));
-  } catch {
-    setInstalledMods([]);
-  }
-}
-
-export async function installModToDisk(hit: ModHit, gameVersion: string, loader: string) {
-  if (modInstalling()) return;
-  setModInstalling(hit.id);
-  try {
-    const files = await invoke<string[]>("install_mod", {
-      source: hit.source,
-      project_id: hit.id,
-      version_id: null,
-      game_version: gameVersion,
-      loader,
-      api_key: hit.source === "curseforge" ? curseforgeKey() : undefined,
-    });
-    await refreshInstalledMods();
-    showToast(
-      files.length > 1
-        ? `Installed ${hit.name} and ${files.length - 1} required dependenc${files.length === 2 ? "y" : "ies"}.`
-        : `Installed ${hit.name}.`,
-      "success",
-    );
-  } catch (e) {
-    setError(String(e));
-  } finally {
-    setModInstalling(null);
-  }
-}
-
-export async function removeMod(fileName: string) {
-  try {
-    await invoke("delete_mod", { file_name: fileName });
-    await refreshInstalledMods();
-    showToast("Mod removed.", "success");
-  } catch (e) {
-    setError(String(e));
-  }
-}
 
 export async function openExternal(url: string) {
   try {
@@ -1003,11 +1021,20 @@ export async function installLoader(
     showToast(`${loader} ${loaderVersion} is installed.`, "success");
   } catch (e) {
     const details = String(e);
-    setInstallError({ summary: explainInstallError(details), details });
+    if (isInstallCancelled(details)) {
+      setInstallDone(false);
+      setInstallError(null);
+      setInstallProgress(emptyProgress());
+      setInstallBarDismissed(true);
+      showToast("Download stopped. Files already downloaded will be reused next time.", "info");
+    } else {
+      setInstallError({ summary: explainInstallError(details), details });
+    }
     setInstallSpeed(0);
     setInstallEta(null);
   } finally {
     setInstallRunning(false);
+    setInstallPaused(false);
     unlisten?.();
   }
 }
@@ -1015,8 +1042,9 @@ export async function installLoader(
 export async function fetchVersionManifest() {
   try {
     return await invoke<VersionManifest>("fetch_versions");
-  } catch (e) {
-    setError(String(e));
+  } catch {
+    // Offline or the manifest is unreachable: callers fall back to the
+    // known-version list instead of showing a blocking error banner.
     return null;
   }
 }

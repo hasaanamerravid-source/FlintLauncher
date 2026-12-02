@@ -28,6 +28,20 @@ export function ChevronDown(props: IconProps) {
   return base(props, <path d="M6 9l6 6 6-6" />);
 }
 
+export function Pause(props: IconProps) {
+  return base(
+    props,
+    <>
+      <rect x="7" y="5" width="3.5" height="14" rx="0.5" />
+      <rect x="13.5" y="5" width="3.5" height="14" rx="0.5" />
+    </>,
+  );
+}
+
+export function Stop(props: IconProps) {
+  return base(props, <rect x="6.5" y="6.5" width="11" height="11" rx="0.5" />);
+}
+
 export function ChevronUp(props: IconProps) {
   return base(props, <path d="M6 15l6-6 6 6" />);
 }
