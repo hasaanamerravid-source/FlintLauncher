@@ -1,6 +1,6 @@
 [package]
 name = "flintlauncher"
-version = "1.0.3"
+version = "1.0.4"
 description = "An offline-first Minecraft: Java Edition launcher."
 authors = ["FlintLauncher contributors"]
 edition = "2024"
@@ -25,6 +25,7 @@ tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v3", "v4"] }
 sha1 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+regex = "1"
 
 [profile.release]
 codegen-units = 1

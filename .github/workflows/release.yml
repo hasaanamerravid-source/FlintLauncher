@@ -101,14 +101,14 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** focuses on installs that finish and a launcher that feels finished.
+            **FlintLauncher v__VERSION__** makes downloads, launching, and mods feel like one continuous flow.
 
-            - Fixed modern Mojang version metadata being rejected during install.
-            - Downloads are verified and written atomically, so a dropped connection cannot leave a broken file behind.
-            - Native libraries are selected for the host OS and CPU, then extracted before launch.
-            - Java is checked per version: 26.3 requires Java 25, and older versions fall back to Java 8.
-            - Only Minecraft: Java Edition appears in the sidebar.
-            - New FlintLauncher icon, window title, and installer metadata.
+            - Downloads now run in a non-blocking bar at the bottom of the window with byte-weighted overall progress, live speed, and ETA.
+            - The Play button shows launch progress, the game console streams output while Minecraft starts, and a second Play press can no longer start a duplicate instance.
+            - Added a Mods tab with Modrinth search/install and optional CurseForge support (bring your own free API key).
+            - New backgrounds for the Play page, custom game resolution, and performance JVM flags.
+            - Uninstall versions from Installations, open the logs folder from Settings, and open the game folder at any time.
+            - Legacy assets, modern argument rules, Windows argfile fallback, and JAVA_HOME detection are handled correctly.
 
             Requires the Java runtime declared by each version (Java 25 for 26.3). Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

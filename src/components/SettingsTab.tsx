@@ -3,34 +3,61 @@ import {
   APP_VERSION,
   GITHUB_URL,
   WEBSITE_URL,
+  WALLPAPERS,
   accentColor,
   checkJava,
+  consoleOpen,
+  curseforgeKey,
+  customResolution,
   gameDir,
   javaInstalled,
   javaStatus,
   memoryMb,
   openExternal,
   openGameDir,
+  openLogsDir,
+  optimizeJvm,
   profile,
   reduceMotion,
+  resolutionHeight,
+  resolutionWidth,
   selectedVersion,
   setAccountMenuOpen,
+  setConsoleOpen,
   showNews,
   updateAccentColor,
+  updateCurseforgeKey,
+  updateCustomResolution,
+  updateOptimizeJvm,
   updateReduceMotion,
+  updateResolution,
   updateShowNews,
+  updateWallpaper,
+  wallpaper,
   setGameDirectory,
   setMemoryMb,
 } from "../store";
 import UpdateButton from "./UpdateButton";
-import { ExternalLink, Folder, JavaCup, User } from "./Icons";
+import { ExternalLink, Folder, JavaCup, Terminal, User } from "./Icons";
 import steve from "../assets/images/steve.png";
 
 function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
+  const [keyInput, setKeyInput] = createSignal(curseforgeKey());
+  const [widthInput, setWidthInput] = createSignal(String(resolutionWidth()));
+  const [heightInput, setHeightInput] = createSignal(String(resolutionHeight()));
 
   createEffect(() => {
     setDirInput(gameDir());
+  });
+
+  createEffect(() => {
+    setWidthInput(String(resolutionWidth()));
+    setHeightInput(String(resolutionHeight()));
+  });
+
+  createEffect(() => {
+    setKeyInput(curseforgeKey());
   });
 
   const memoryLabel = () => {
@@ -111,6 +138,91 @@ function SettingsTab() {
           <p class="field-hint">
             2 GB is enough for vanilla Minecraft. Increase it if you use large worlds or many mods.
           </p>
+        </div>
+
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Custom resolution</strong>
+            <span>Start the game at a specific window size instead of 854×480.</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => updateCustomResolution(!customResolution())}
+          >
+            {customResolution() ? "On" : "Off"}
+          </button>
+        </div>
+        <Show when={customResolution()}>
+          <div class="settings-field settings-field--nested">
+            <label class="field-label" for="resolution-width">
+              WINDOW SIZE
+            </label>
+            <div class="settings-inline">
+              <input
+                id="resolution-width"
+                class="text-input text-input--number"
+                inputmode="numeric"
+                value={widthInput()}
+                onInput={(event) => setWidthInput(event.currentTarget.value)}
+              />
+              <span class="settings-times">×</span>
+              <input
+                class="text-input text-input--number"
+                inputmode="numeric"
+                aria-label="Height"
+                value={heightInput()}
+                onInput={(event) => setHeightInput(event.currentTarget.value)}
+              />
+              <button
+                type="button"
+                class="btn btn--ghost"
+                onClick={() => {
+                  updateResolution(Number(widthInput()), Number(heightInput()));
+                  setWidthInput(String(resolutionWidth()));
+                  setHeightInput(String(resolutionHeight()));
+                }}
+              >
+                Apply
+              </button>
+            </div>
+            <p class="field-hint">Tip: 1280 × 720 is a good default for most displays.</p>
+          </div>
+        </Show>
+
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Performance JVM flags</strong>
+            <span>Apply tested G1GC flags to reduce stutter. Safe for vanilla and modded.</span>
+          </div>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => updateOptimizeJvm(!optimizeJvm())}
+          >
+            {optimizeJvm() ? "On" : "Off"}
+          </button>
+        </div>
+
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Game console</strong>
+            <span>Show the live terminal while Minecraft starts and runs.</span>
+          </div>
+          <div class="settings-inline settings-inline--tight">
+            <button
+              type="button"
+              class="btn btn--small btn--ghost"
+              onClick={() => setConsoleOpen(!consoleOpen())}
+            >
+              <Terminal size={14} />
+              {consoleOpen() ? "Hide" : "Show"}
+            </button>
+            <button type="button" class="btn btn--small btn--ghost" onClick={openLogsDir}>
+              <Folder size={14} />
+              Open logs
+            </button>
+          </div>
         </div>
       </section>
 
@@ -204,6 +316,61 @@ function SettingsTab() {
           >
             {showNews() ? "On" : "Off"}
           </button>
+        </div>
+
+        <div class="settings-field">
+          <label class="field-label">PLAY PAGE BACKGROUND</label>
+          <div class="wallpaper-grid">
+            <For each={WALLPAPERS}>
+              {(item) => (
+                <button
+                  type="button"
+                  class="wallpaper-choice"
+                  classList={{ "wallpaper-choice--active": wallpaper() === item.id }}
+                  onClick={() => updateWallpaper(item.id)}
+                  title={item.name}
+                >
+                  <img src={item.src} alt="" loading="lazy" />
+                  <span>{item.name}</span>
+                </button>
+              )}
+            </For>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>Mods</h2>
+          <p>Connect CurseForge, or use Modrinth without a key.</p>
+        </div>
+        <div class="settings-field">
+          <label class="field-label" for="curseforge-key">
+            CURSEFORGE API KEY
+          </label>
+          <div class="settings-inline">
+            <input
+              id="curseforge-key"
+              class="text-input"
+              type="password"
+              placeholder="Paste your CurseForge API key"
+              value={keyInput()}
+              spellcheck={false}
+              onInput={(event) => setKeyInput(event.currentTarget.value)}
+            />
+            <button
+              type="button"
+              class="btn btn--ghost"
+              disabled={keyInput().trim() === curseforgeKey()}
+              onClick={() => updateCurseforgeKey(keyInput().trim())}
+            >
+              Save
+            </button>
+          </div>
+          <p class="field-hint">
+            CurseForge requires a free key from console.curseforge.com. Modrinth works without one.
+            The key is stored only on this device.
+          </p>
         </div>
       </section>
 

@@ -1086,8 +1086,9 @@ dependencies = [
 
 [[package]]
 name = "flintlauncher"
-version = "1.0.3"
+version = "1.0.4"
 dependencies = [
+ "regex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

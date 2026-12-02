@@ -8,10 +8,19 @@ import type {
   VersionManifest,
   McVersion,
   InstallProgress,
+  LaunchProgress,
+  GameStatus,
+  GameLogLine,
+  ModHit,
+  ModEntry,
   Tab,
 } from "./types";
+import classicWallpaper from "./assets/images/hero-chase-the-skies.jpg";
+import sunsetWallpaper from "./assets/images/wallpaper-sunset.svg";
+import auroraWallpaper from "./assets/images/wallpaper-aurora.svg";
+import jungleWallpaper from "./assets/images/wallpaper-jungle.svg";
 
-export const APP_VERSION = "1.0.3";
+export const APP_VERSION = "1.0.4";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -57,6 +66,14 @@ export const [checkingInstall, setCheckingInstall] = createSignal(false);
 export const [currentTab, setCurrentTab] = createSignal<Tab>("play");
 export const [accountMenuOpen, setAccountMenuOpen] = createSignal(false);
 export const [launching, setLaunching] = createSignal(false);
+export const [launchProgress, setLaunchProgress] = createSignal<LaunchProgress>({
+  stage: "",
+  message: "",
+  percent: 0,
+});
+export const [gameRunning, setGameRunning] = createSignal<GameStatus | null>(null);
+export const [gameLogs, setGameLogs] = createSignal<GameLogLine[]>([]);
+export const [consoleOpen, setConsoleOpen] = createSignal(false);
 export const [error, setError] = createSignal<string | null>(null);
 export const [gameDir, setGameDir] = createSignal<string>("");
 export const [javaInstalled, setJavaInstalled] = createSignal(false);
@@ -71,7 +88,26 @@ interface FlintSettings {
   reduceMotion: boolean;
   showNews: boolean;
   installationIcons: Record<string, string>;
+  optimizeJvm: boolean;
+  customResolution: boolean;
+  resolutionWidth: number;
+  resolutionHeight: number;
+  wallpaper: string;
+  curseforgeKey: string;
 }
+
+export interface Wallpaper {
+  id: string;
+  name: string;
+  src: string;
+}
+
+export const WALLPAPERS: Wallpaper[] = [
+  { id: "classic", name: "Chase the Skies", src: classicWallpaper },
+  { id: "sunset", name: "Sunset Valley", src: sunsetWallpaper },
+  { id: "aurora", name: "Aurora Peaks", src: auroraWallpaper },
+  { id: "jungle", name: "Jungle Falls", src: jungleWallpaper },
+];
 
 function loadSettings(): FlintSettings {
   try {
@@ -89,6 +125,12 @@ function defaultSettings(): FlintSettings {
     reduceMotion: false,
     showNews: true,
     installationIcons: {},
+    optimizeJvm: true,
+    customResolution: false,
+    resolutionWidth: 1280,
+    resolutionHeight: 720,
+    wallpaper: "classic",
+    curseforgeKey: "",
   };
 }
 
@@ -99,6 +141,18 @@ export const [showNews, setShowNews] = createSignal(initialSettings.showNews);
 export const [installationIcons, setInstallationIcons] = createSignal<Record<string, string>>(
   initialSettings.installationIcons,
 );
+export const [optimizeJvm, setOptimizeJvmSignal] = createSignal(initialSettings.optimizeJvm);
+export const [customResolution, setCustomResolutionSignal] = createSignal(
+  initialSettings.customResolution,
+);
+export const [resolutionWidth, setResolutionWidthSignal] = createSignal(
+  initialSettings.resolutionWidth,
+);
+export const [resolutionHeight, setResolutionHeightSignal] = createSignal(
+  initialSettings.resolutionHeight,
+);
+export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wallpaper);
+export const [curseforgeKey, setCurseforgeKeySignal] = createSignal(initialSettings.curseforgeKey);
 
 function persistSettings() {
   const payload: FlintSettings = {
@@ -106,6 +160,12 @@ function persistSettings() {
     reduceMotion: reduceMotion(),
     showNews: showNews(),
     installationIcons: installationIcons(),
+    optimizeJvm: optimizeJvm(),
+    customResolution: customResolution(),
+    resolutionWidth: resolutionWidth(),
+    resolutionHeight: resolutionHeight(),
+    wallpaper: wallpaper(),
+    curseforgeKey: curseforgeKey(),
   };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
@@ -135,6 +195,36 @@ export function setInstallationIcon(versionId: string, icon: string) {
     return next;
   });
   persistSettings();
+}
+
+export function updateOptimizeJvm(value: boolean) {
+  setOptimizeJvmSignal(value);
+  persistSettings();
+}
+
+export function updateCustomResolution(value: boolean) {
+  setCustomResolutionSignal(value);
+  persistSettings();
+}
+
+export function updateResolution(width: number, height: number) {
+  setResolutionWidthSignal(Math.max(320, Math.min(7680, Math.round(width))));
+  setResolutionHeightSignal(Math.max(240, Math.min(4320, Math.round(height))));
+  persistSettings();
+}
+
+export function updateWallpaper(id: string) {
+  setWallpaperSignal(id);
+  persistSettings();
+}
+
+export function updateCurseforgeKey(key: string) {
+  setCurseforgeKeySignal(key);
+  persistSettings();
+}
+
+export function wallpaperSrc(): string {
+  return (WALLPAPERS.find((item) => item.id === wallpaper()) ?? WALLPAPERS[0]).src;
 }
 
 export interface JavaStatus {
@@ -210,6 +300,51 @@ export const [installRunning, setInstallRunning] = createSignal(false);
 export const [installDone, setInstallDone] = createSignal(false);
 export const [installError, setInstallError] = createSignal<InstallFailure | null>(null);
 export const [installProgress, setInstallProgress] = createSignal<InstallProgress>(emptyProgress());
+export const [installSpeed, setInstallSpeed] = createSignal(0);
+export const [installEta, setInstallEta] = createSignal<number | null>(null);
+export const [installBarDismissed, setInstallBarDismissed] = createSignal(false);
+export const [installLabel, setInstallLabel] = createSignal("");
+
+function watchProgress() {
+  let lastCurrent = 0;
+  let lastTime = performance.now();
+  return (progress: InstallProgress) => {
+    setInstallProgress(progress);
+    const now = performance.now();
+    const elapsed = (now - lastTime) / 1000;
+    const delta = progress.current - lastCurrent;
+    if (elapsed > 0.35 && delta >= 0 && progress.total > 0) {
+      const speed = delta / elapsed;
+      // Smooth out bursty chunk updates.
+      setInstallSpeed((previous) => (previous > 0 ? previous * 0.6 + speed * 0.4 : speed));
+      const remaining = Math.max(0, progress.total - progress.current);
+      setInstallEta(speed > 1024 ? remaining / speed : null);
+      lastCurrent = progress.current;
+      lastTime = now;
+    }
+  };
+}
+
+export function dismissInstallBar() {
+  if (installRunning()) {
+    showToast("The download keeps going in the background.", "info");
+    return;
+  }
+  setInstallBarDismissed(true);
+  setInstallDone(false);
+  setInstallError(null);
+}
+
+export function retryInstall() {
+  if (installRunning()) return;
+  // Loader installs are retried from the New installation dialog because the
+  // exact loader/version pair is only known there.
+  if (installLabel().includes(" for ")) {
+    showToast("Open New installation and pick the loader again to retry.", "info");
+    return;
+  }
+  void startInstall();
+}
 
 function explainInstallError(details: string): string {
   const text = details.toLowerCase();
@@ -263,9 +398,11 @@ export function openInstallDialog(versionId?: string) {
     return;
   }
   setInstallVersionId(versionId || selectedVersion());
+  setInstallLabel(`Minecraft ${versionId || selectedVersion()}`);
   setInstallDialogOpen(true);
   setInstallDone(false);
   setInstallError(null);
+  setInstallBarDismissed(true);
   setInstallProgress(emptyProgress());
 }
 
@@ -285,6 +422,13 @@ export async function startInstall() {
   setInstallRunning(true);
   setInstallDone(false);
   setInstallError(null);
+  setInstallBarDismissed(false);
+  setInstallLabel(`Minecraft ${versionId}`);
+  setInstallSpeed(0);
+  setInstallEta(null);
+  // The confirmation window closes right away; the download continues in the
+  // non-blocking bar at the bottom of the launcher.
+  setInstallDialogOpen(false);
   setInstallProgress({
     stage: "preparing",
     message: "Preparing download…",
@@ -295,18 +439,23 @@ export async function startInstall() {
 
   let unlisten: UnlistenFn | undefined;
   try {
+    const onProgress = watchProgress();
     unlisten = await listen<InstallProgress>("install-progress", (event) => {
-      setInstallProgress(event.payload);
+      onProgress(event.payload);
     });
     await invoke<string>("install_version", { version_id: versionId });
     setSelectedVersion(versionId);
     setInstallDone(true);
+    setInstallSpeed(0);
+    setInstallEta(null);
     await refreshInstalledVersions();
     await refreshSelectedInstalled();
     showToast(`Minecraft ${versionId} is installed.`, "success");
   } catch (e) {
     const details = String(e);
     setInstallError({ summary: explainInstallError(details), details });
+    setInstallSpeed(0);
+    setInstallEta(null);
   } finally {
     setInstallRunning(false);
     unlisten?.();
@@ -516,6 +665,10 @@ export async function playSelected() {
 
 export async function launchVersion(versionId: string) {
   if (launching()) return;
+  if (gameRunning()) {
+    showToast("Minecraft is already running. Close the game before starting another instance.", "info");
+    return;
+  }
   setSelectedVersion(versionId);
 
   const installed = await detectInstalled(versionId);
@@ -542,6 +695,8 @@ export async function launchVersion(versionId: string) {
   }
 
   setLaunching(true);
+  setConsoleOpen(true);
+  setLaunchProgress({ stage: "preparing", message: "Preparing to launch…", percent: 2 });
   try {
     const result = await invoke<LaunchResult>("launch_game", {
       request: {
@@ -549,18 +704,78 @@ export async function launchVersion(versionId: string) {
         version_id: versionId,
         game_dir: gameDir() || undefined,
         max_memory: memoryMb(),
+        custom_resolution: customResolution(),
+        width: customResolution() ? resolutionWidth() : undefined,
+        height: customResolution() ? resolutionHeight() : undefined,
+        optimize_jvm: optimizeJvm(),
       },
     });
     if (result.success) {
       showToast(result.message || "Minecraft is starting…", "success");
+      // The bar is picked up by game-started; keep the console available.
+      setConsoleOpen(true);
     } else {
       setError(result.message || "Minecraft could not be started.");
+      setLaunchProgress({ stage: "", message: "", percent: 0 });
     }
   } catch (e) {
     setError(String(e));
+    setLaunchProgress({ stage: "", message: "", percent: 0 });
   } finally {
     setLaunching(false);
   }
+}
+
+export async function refreshGameStatus() {
+  try {
+    setGameRunning(await invoke<GameStatus | null>("game_status"));
+  } catch {
+    setGameRunning(null);
+  }
+}
+
+/// Wires the backend events once at startup. Listening here (not inside a
+/// component) means progress and the console survive tab changes.
+export async function initGameEvents(): Promise<() => void> {
+  const unlisteners: UnlistenFn[] = [];
+  unlisteners.push(
+    await listen<LaunchProgress>("launch-progress", (event) => {
+      setLaunchProgress(event.payload);
+    }),
+  );
+  unlisteners.push(
+    await listen<GameStatus>("game-started", (event) => {
+      setGameRunning(event.payload);
+      setLaunching(false);
+      setLaunchProgress({ stage: "started", message: "Minecraft is starting…", percent: 100 });
+      globalThis.setTimeout(() => {
+        if (gameRunning()) setLaunchProgress({ stage: "", message: "", percent: 0 });
+      }, 2600);
+    }),
+  );
+  unlisteners.push(
+    await listen<{ version_id: string; code: number | null }>("game-exited", () => {
+      setGameRunning(null);
+      setLaunching(false);
+      setLaunchProgress({ stage: "", message: "", percent: 0 });
+      showToast("Minecraft closed.", "info");
+    }),
+  );
+  unlisteners.push(
+    await listen<Omit<GameLogLine, "id">>("game-log", (event) => {
+      setGameLogs((previous) => {
+        const next = [...previous, { ...event.payload, id: previous.length + 1 }];
+        // The console only needs the recent tail.
+        return next.length > 600 ? next.slice(next.length - 600) : next;
+      });
+    }),
+  );
+  await refreshGameStatus();
+  return () => unlisteners.forEach((unlisten) => unlisten());
+}
+
+export function clearGameLogs() {
+  setGameLogs([]);
 }
 
 // ---------------------------------------------------------------------------
@@ -589,6 +804,99 @@ export async function openVersionDir(versionId: string) {
   const joined = `${dir.replace(/[\\/]+$/, "")}/versions/${versionId}`;
   try {
     await openPath(joined);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function openLogsDir() {
+  try {
+    const logs = await invoke<string>("open_logs_dir");
+    await openPath(logs);
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function uninstallVersion(versionId: string) {
+  try {
+    await invoke("uninstall_version", { version_id: versionId });
+    await refreshInstalledVersions();
+    showToast(`Minecraft ${versionId} was removed.`, "success");
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Mods
+// ---------------------------------------------------------------------------
+
+export const [modResults, setModResults] = createSignal<ModHit[]>([]);
+export const [modSearching, setModSearching] = createSignal(false);
+export const [modInstalling, setModInstalling] = createSignal<string | null>(null);
+export const [installedMods, setInstalledMods] = createSignal<ModEntry[]>([]);
+export const [modSource, setModSource] = createSignal<"modrinth" | "curseforge">("modrinth");
+
+export async function searchMods(query: string, gameVersion: string, loader: string) {
+  setModSearching(true);
+  try {
+    const hits = await invoke<ModHit[]>("search_mods", {
+      source: modSource(),
+      query,
+      game_version: gameVersion,
+      loader,
+      api_key: modSource() === "curseforge" ? curseforgeKey() : undefined,
+      offset: 0,
+    });
+    setModResults(hits);
+  } catch (e) {
+    setModResults([]);
+    setError(String(e));
+  } finally {
+    setModSearching(false);
+  }
+}
+
+export async function refreshInstalledMods() {
+  try {
+    setInstalledMods(await invoke<ModEntry[]>("list_mods_dir"));
+  } catch {
+    setInstalledMods([]);
+  }
+}
+
+export async function installModToDisk(hit: ModHit, gameVersion: string, loader: string) {
+  if (modInstalling()) return;
+  setModInstalling(hit.id);
+  try {
+    const files = await invoke<string[]>("install_mod", {
+      source: hit.source,
+      project_id: hit.id,
+      version_id: null,
+      game_version: gameVersion,
+      loader,
+      api_key: hit.source === "curseforge" ? curseforgeKey() : undefined,
+    });
+    await refreshInstalledMods();
+    showToast(
+      files.length > 1
+        ? `Installed ${hit.name} and ${files.length - 1} required dependenc${files.length === 2 ? "y" : "ies"}.`
+        : `Installed ${hit.name}.`,
+      "success",
+    );
+  } catch (e) {
+    setError(String(e));
+  } finally {
+    setModInstalling(null);
+  }
+}
+
+export async function removeMod(fileName: string) {
+  try {
+    await invoke("delete_mod", { file_name: fileName });
+    await refreshInstalledMods();
+    showToast("Mod removed.", "success");
   } catch (e) {
     setError(String(e));
   }
@@ -664,16 +972,21 @@ export async function installLoader(
 ) {
   if (installRunning()) return;
   setInstallVersionId(versionId);
-  setInstallDialogOpen(true);
+  setInstallDialogOpen(false);
   setInstallDone(false);
   setInstallError(null);
   setInstallProgress(emptyProgress());
   setInstallRunning(true);
+  setInstallBarDismissed(false);
+  setInstallLabel(`${loader} ${loaderVersion} for ${baseVersion}`);
+  setInstallSpeed(0);
+  setInstallEta(null);
 
   let unlisten: UnlistenFn | undefined;
   try {
+    const onProgress = watchProgress();
     unlisten = await listen<InstallProgress>("install-progress", (event) => {
-      setInstallProgress(event.payload);
+      onProgress(event.payload);
     });
     await invoke<string>("install_loader_version", {
       version_id: versionId,
@@ -683,12 +996,16 @@ export async function installLoader(
     });
     setSelectedVersion(versionId);
     setInstallDone(true);
+    setInstallSpeed(0);
+    setInstallEta(null);
     await refreshInstalledVersions();
     await refreshSelectedInstalled();
     showToast(`${loader} ${loaderVersion} is installed.`, "success");
   } catch (e) {
     const details = String(e);
     setInstallError({ summary: explainInstallError(details), details });
+    setInstallSpeed(0);
+    setInstallEta(null);
   } finally {
     setInstallRunning(false);
     unlisten?.();

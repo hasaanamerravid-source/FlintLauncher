@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a1b3d"/>
+      <stop offset="0.35" stop-color="#7c3b52"/>
+      <stop offset="0.62" stop-color="#d8764f"/>
+      <stop offset="0.82" stop-color="#f2b06a"/>
+      <stop offset="1" stop-color="#f7d79a"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff6cf"/>
+      <stop offset="0.55" stop-color="#ffd98a"/>
+      <stop offset="1" stop-color="#ffbe63" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c96f56"/>
+      <stop offset="0.4" stop-color="#7e4050"/>
+      <stop offset="1" stop-color="#2c1c33"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6d3f55"/>
+      <stop offset="1" stop-color="#47283e"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#43263c"/>
+      <stop offset="1" stop-color="#2c1830"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241426"/>
+      <stop offset="1" stop-color="#160d1c"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="1140" cy="520" r="260" fill="url(#sun)"/>
+  <circle cx="1140" cy="520" r="78" fill="#ffe9ad"/>
+  <!-- voxel clouds -->
+  <g fill="#f4c9a2" opacity="0.35">
+    <rect x="150" y="180" width="150" height="26"/>
+    <rect x="186" y="156" width="90" height="26"/>
+    <rect x="1120" y="150" width="210" height="24"/>
+    <rect x="1160" y="126" width="120" height="24"/>
+    <rect x="640" y="220" width="130" height="20"/>
+  </g>
+  <g fill="#f7d9b6" opacity="0.22">
+    <rect x="300" y="250" width="200" height="18"/>
+    <rect x="940" y="280" width="170" height="16"/>
+  </g>
+  <!-- far mountains, stepped voxel silhouettes -->
+  <path fill="url(#far)" d="M0 560h60v-24h60v-26h70v-22h80v-20h70v-18h60v18h60v24h70v20h80v26h70v22h70v26h80v24h80v22h70v26h70v24h90v26h80v20h60v40H0z"/>
+  <path fill="url(#mid)" d="M0 660h70v-20h60v-26h70v-22h80v-24h60v-18h50v18h60v22h70v24h80v26h70v22h80v24h70v20h70v24h80v20h90v26h90v22h60v38H0z"/>
+  <!-- river -->
+  <path fill="url(#water)" d="M0 700h1600v200H0z"/>
+  <g stroke="#f6b378" stroke-opacity="0.35" stroke-width="4">
+    <path d="M1130 700v200" stroke-dasharray="10 26"/>
+    <path d="M1104 700v200" stroke-dasharray="6 34"/>
+    <path d="M1158 700v200" stroke-dasharray="8 30"/>
+  </g>
+  <!-- near banks -->
+  <path fill="url(#near)" d="M0 760h190v-26h120v-22h140v-18h130v18h110v26h120v22h150v26h110v-26h120v-22h120v-18h130v18h70v26h90v26h100v34H0z" opacity="0.92"/>
+  <path fill="#120a16" d="M0 830l120-34 70 18 90-30 90 24 110-34 120 32 140-24 150 30 120-26 140 30 130-22 130 26 100-18 90 22v86H0z"/>
+  <!-- pine silhouettes -->
+  <g fill="#0d0811">
+    <path d="M120 820l26-78 26 78zM150 820l22-62 22 62z"/>
+    <path d="M1420 822l30-92 30 92zM1452 824l24-70 24 70z"/>
+    <path d="M300 812l20-56 20 56z"/>
+    <path d="M1320 810l18-50 18 50z"/>
+  </g>
+</svg>

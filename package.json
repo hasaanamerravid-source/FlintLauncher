@@ -1,7 +1,7 @@
 {
   "name": "flintlauncher",
   "productName": "FlintLauncher",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "An offline-first Minecraft: Java Edition launcher.",
   "author": "FlintLauncher contributors",
   "homepage": "https://github.com/hasaanamerravid-source/FlintLauncher",

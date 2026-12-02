@@ -1,4 +1,4 @@
-import { type JSX, onCleanup, onMount, Show } from "solid-js";
+import { createUniqueId, type JSX, onCleanup, onMount, Show } from "solid-js";
 import { Portal } from "solid-js/web";
 import { Close } from "./Icons";
 
@@ -10,13 +10,49 @@ interface ModalProps {
   children: JSX.Element;
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function Modal(props: ModalProps) {
+  let panel: HTMLDivElement | undefined;
+  let restore: HTMLElement | null = null;
+  const titleId = createUniqueId();
+
   onMount(() => {
+    restore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () =>
+      panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
+
+    // Move focus into the dialog without stealing it from a text field the
+    // caller may have auto-focused.
+    const items = focusables();
+    const first = items.find((item) => item.dataset.autofocus === "true") ?? items[0];
+    first?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") props.onClose();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        props.onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const list = focusables();
+      if (list.length === 0) return;
+      const firstItem = list[0];
+      const lastItem = list[list.length - 1];
+      if (event.shiftKey && document.activeElement === firstItem) {
+        event.preventDefault();
+        lastItem.focus();
+      } else if (!event.shiftKey && document.activeElement === lastItem) {
+        event.preventDefault();
+        firstItem.focus();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+    onCleanup(() => {
+      document.removeEventListener("keydown", onKeyDown);
+      restore?.focus?.();
+    });
   });
 
   return (
@@ -27,13 +63,16 @@ function Modal(props: ModalProps) {
           style={{ width: props.width ?? "460px" }}
           role="dialog"
           aria-modal="true"
-          aria-label={props.title}
+          aria-labelledby={props.title ? titleId : undefined}
+          ref={panel}
           onClick={(event) => event.stopPropagation()}
         >
           <div class="modal-header">
             <div class="modal-heading">
               <Show when={props.title}>
-                <h2 class="modal-title">{props.title}</h2>
+                <h2 class="modal-title" id={titleId}>
+                  {props.title}
+                </h2>
               </Show>
               <Show when={props.subtitle}>
                 <p class="modal-subtitle">{props.subtitle}</p>

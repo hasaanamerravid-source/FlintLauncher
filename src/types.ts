@@ -84,12 +84,49 @@ export interface LaunchRequest {
   custom_resolution?: boolean;
   width?: number;
   height?: number;
+  optimize_jvm?: boolean;
 }
 
 export interface LaunchResult {
   success: boolean;
   message: string;
   command?: string;
+}
+
+export interface LaunchProgress {
+  stage: string;
+  message: string;
+  percent: number;
+}
+
+export interface GameStatus {
+  version_id: string;
+  pid: number;
+}
+
+export interface GameLogLine {
+  id: number;
+  version_id: string;
+  stream: "stdout" | "stderr" | string;
+  line: string;
+}
+
+export interface ModHit {
+  source: "modrinth" | "curseforge" | string;
+  id: string;
+  name: string;
+  description: string;
+  icon_url?: string;
+  downloads: number;
+  author: string;
+  categories: string[];
+}
+
+export interface ModEntry {
+  file_name: string;
+  name: string;
+  size: number;
+  enabled: boolean;
 }
 
 export interface InstallProgress {
@@ -103,6 +140,7 @@ export interface InstallProgress {
 export type Tab =
   | "play"
   | "installations"
+  | "mods"
   | "realms"
   | "skins"
   | "patch-notes"

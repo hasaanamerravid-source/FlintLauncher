@@ -2,9 +2,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use tauri::Emitter;
 use tokio::sync::RwLock;
@@ -138,6 +138,16 @@ pub struct LibraryRuleOs {
     pub name: Option<String>,
     pub arch: Option<String>,
     pub version: Option<String>,
+    #[serde(rename = "versionRange")]
+    pub version_range: Option<OsVersionRange>,
+}
+
+/// Newer Mojang metadata expresses OS versions as min/max ranges instead of a
+/// regex string.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct OsVersionRange {
+    pub min: Option<String>,
+    pub max: Option<String>,
 }
 
 /// A library file. Unlike the top-level client/server downloads, library
@@ -220,6 +230,8 @@ pub struct LaunchRequest {
     pub custom_resolution: Option<bool>,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    /// Apply tested GC/JVM flags for smoother frame times.
+    pub optimize_jvm: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -239,6 +251,31 @@ pub struct AppState {
     pub profiles: RwLock<Vec<Profile>>,
     pub game_dir: RwLock<PathBuf>,
     pub http: reqwest::Client,
+    /// The running game, if any. A single instance is enforced so pressing
+    /// Play twice cannot spawn two Minecraft processes.
+    pub game: std::sync::Mutex<Option<GameHandle>>,
+    /// True between the Play press and the JVM actually starting.
+    pub launching: std::sync::atomic::AtomicBool,
+}
+
+struct LaunchGuard<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for LaunchGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct GameHandle {
+    pub version_id: String,
+    pub pid: u32,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct GameStatus {
+    pub version_id: String,
+    pub pid: u32,
 }
 
 impl AppState {
@@ -270,6 +307,8 @@ impl AppState {
                 .timeout(std::time::Duration::from_secs(3600))
                 .user_agent(concat!("FlintLauncher/", env!("CARGO_PKG_VERSION")))
                 .build()?,
+            game: std::sync::Mutex::new(None),
+            launching: std::sync::atomic::AtomicBool::new(false),
         })
     }
 }
@@ -510,12 +549,6 @@ async fn fetch_neoforge_versions(
     }
     // Filter by game version major.minor (e.g. 26.1 -> 26.1.x)
     let prefix = game_version
-        .rsplitn(2, '.')
-        .last()
-        .unwrap_or(&game_version)
-        .to_string();
-    // NeoForge versions start with mc version like 26.1.x
-    let prefix = game_version
         .split('.')
         .take(2)
         .collect::<Vec<_>>()
@@ -616,7 +649,7 @@ async fn install_loader_version(
                                 &dest,
                                 Some(artifact.size),
                                 Some(&artifact.sha1),
-                                &app,
+                                None,
                             )
                             .await?;
                         }
@@ -631,7 +664,7 @@ async fn install_loader_version(
                                     &dest,
                                     Some(dl.size),
                                     Some(&dl.sha1),
-                                    &app,
+                                    None,
                                 )
                                 .await?;
                             }
@@ -644,7 +677,7 @@ async fn install_loader_version(
                         let dest = libraries_dir(&game_dir).join(&path);
                         if !dest.exists() {
                             let url = format!("{}/{}", base.trim_end_matches('/'), path);
-                            download_file(&http, &url, &dest, lib.size, lib.sha1.as_deref(), &app)
+                            download_file(&http, &url, &dest, lib.size, lib.sha1.as_deref(), None)
                                 .await?;
                         }
                     }
@@ -673,7 +706,7 @@ async fn install_loader_version(
             };
             let installer_path = ver_dir.join("installer.jar");
             emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
-            download_file(&http, &installer_url, &installer_path, None, None, &app).await?;
+            download_file(&http, &installer_url, &installer_path, None, None, None).await?;
 
             // Ensure base Minecraft is installed first.
             let _ = install_version(state, app.clone(), base_version.clone()).await;
@@ -914,8 +947,31 @@ async fn login_offline(
 #[tauri::command(rename_all = "snake_case")]
 async fn launch_game(
     state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
     request: LaunchRequest,
 ) -> Result<LaunchResult, String> {
+    // One game at a time. This is what a second Play press used to do: it
+    // started another JVM even though the first one was still loading.
+    {
+        let slot = state
+            .game
+            .lock()
+            .map_err(|_| "The launcher is busy. Try again.".to_string())?;
+        if let Some(running) = slot.as_ref() {
+            return Err(format!(
+                "Minecraft {} is already running (pid {}). Close it before starting another instance.",
+                running.version_id, running.pid
+            ));
+        }
+    }
+    if state
+        .launching
+        .swap(true, std::sync::atomic::Ordering::SeqCst)
+    {
+        return Err("Minecraft is already starting. Give it a moment.".to_string());
+    }
+    let _launch_guard = LaunchGuard(&state.launching);
+    emit_launch(&app, "preparing", "Checking installation…", 6);
     // Resolve game directory (owned String) and drop the read guard promptly.
     let game_dir: String = {
         let dir = state.game_dir.read().await;
@@ -1061,16 +1117,36 @@ async fn launch_game(
     let height = request.height.unwrap_or(480);
     let max_memory = request.max_memory.unwrap_or(2048).max(512);
 
+    let assets_name = detail.assets.clone().unwrap_or_default();
+    // Pre-1.6 versions read assets from a flat folder instead of the hashed
+    // object store. The installer creates this virtual tree from the index.
+    let legacy_assets = matches!(assets_name.as_str(), "legacy" | "pre-1.6");
+    let game_assets_root = if legacy_assets {
+        assets_root.join("virtual").join(&assets_name)
+    } else {
+        assets_root.clone()
+    };
+
+    // Feature flags used by argument/library rules. Demo mode is never
+    // enabled, but custom resolution and quick play are real options.
+    let mut features: HashMap<String, bool> = HashMap::new();
+    features.insert("is_demo_user".to_string(), false);
+    features.insert(
+        "has_custom_resolution".to_string(),
+        request.custom_resolution.unwrap_or(false),
+    );
+    features.insert("has_quick_plays_support".to_string(), false);
+    features.insert("is_quick_play_singleplayer".to_string(), false);
+    features.insert("is_quick_play_multiplayer".to_string(), false);
+    features.insert("is_quick_play_realms".to_string(), false);
+
     // Token map used by modern (1.13+) argument arrays.
     let mut vars: HashMap<&str, String> = HashMap::new();
     vars.insert("auth_player_name", player_name);
     vars.insert("version_name", request.version_id.clone());
     vars.insert("game_directory", game_dir.clone());
     vars.insert("assets_root", assets_root.to_string_lossy().to_string());
-    vars.insert(
-        "assets_index_name",
-        detail.assets.clone().unwrap_or_default(),
-    );
+    vars.insert("assets_index_name", assets_name.clone());
     vars.insert("auth_uuid", player_uuid);
     vars.insert("auth_access_token", "0".to_string());
     vars.insert("clientid", "0".to_string());
@@ -1078,7 +1154,10 @@ async fn launch_game(
     vars.insert("user_type", "legacy".to_string());
     vars.insert("version_type", detail.type_field.clone());
     vars.insert("user_properties", "{}".to_string());
-    vars.insert("game_assets", assets_root.to_string_lossy().to_string());
+    vars.insert(
+        "game_assets",
+        game_assets_root.to_string_lossy().to_string(),
+    );
     vars.insert("resolution_width", width.to_string());
     vars.insert("resolution_height", height.to_string());
     vars.insert(
@@ -1097,8 +1176,8 @@ async fn launch_game(
 
     if let Some(arguments) = &detail.arguments {
         let mut jvm_values: Vec<String> = Vec::new();
-        collect_arg_values(&arguments.jvm, &mut jvm_values);
-        collect_arg_values(&arguments.default_user_jvm, &mut jvm_values);
+        collect_arg_values(&arguments.jvm, &features, &mut jvm_values);
+        collect_arg_values(&arguments.default_user_jvm, &features, &mut jvm_values);
         for raw_arg in jvm_values {
             let value = substitute_tokens(&raw_arg, &vars);
             if value == "-cp" || value == "-classpath" {
@@ -1111,7 +1190,7 @@ async fn launch_game(
         }
 
         let mut game_values: Vec<String> = Vec::new();
-        collect_arg_values(&arguments.game, &mut game_values);
+        collect_arg_values(&arguments.game, &features, &mut game_values);
         for raw_arg in game_values {
             game_args.push(substitute_tokens(&raw_arg, &vars));
         }
@@ -1146,6 +1225,12 @@ async fn launch_game(
         }
     }
 
+    // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
+    // pacing. They only control the JVM, never gameplay or world data.
+    if request.optimize_jvm.unwrap_or(false) && !args.iter().any(|a| a == "-XX:+UseG1GC") {
+        args.extend(GAME_JVM_TUNING.iter().map(|flag| flag.to_string()));
+    }
+
     args.insert(0, format!("-Xmx{}M", max_memory));
     args.push(detail.main_class.clone());
     args.extend(game_args);
@@ -1160,55 +1245,195 @@ async fn launch_game(
     match detect_java_major() {
         Some(detected) if detected < required_java => {
             return Err(format!(
-                "Minecraft {} needs Java {} or newer, but Java {} was found on your PATH. Install Java {} and try again.",
+                "Minecraft {} needs Java {} or newer, but Java {} was found. Install Java {} and try again.",
                 request.version_id, required_java, detected, required_java
             ));
         }
         None => {
             return Err(format!(
-                "Minecraft {} needs Java {} or newer, but `java` was not found on your PATH. Install Java {} and try again.",
+                "Minecraft {} needs Java {} or newer, but no Java runtime was found. Install Java {} (or set JAVA_HOME) and try again.",
                 request.version_id, required_java, required_java
             ));
         }
         _ => {}
     }
 
-    // Actually start the game (previous version only printed the command).
+    emit_launch(&app, "starting", "Starting the JVM…", 55);
+
+    // Write the game output to a log file and stream it to the in-app
+    // terminal, the way other launchers show a console while starting.
     let log_dir = game_dir_path.join("logs");
     let _ = fs::create_dir_all(&log_dir);
     let log_file = log_dir.join(format!("flint-{}.log", request.version_id));
-    let stdout_file = fs::File::create(&log_file).ok();
-    let stderr_file = stdout_file.as_ref().map(|f| f.try_clone().ok()).flatten();
+    let log_shared = Arc::new(std::sync::Mutex::new(fs::File::create(&log_file).ok()));
 
-    let mut command = Command::new("java");
-    command.args(&args).current_dir(&game_dir_path);
-    if let Some(f) = stdout_file {
-        command.stdout(f);
+    // Windows caps a process command line at 32,767 characters. Long
+    // classpaths overflow it, so spill the arguments into a Java @argfile.
+    #[cfg(target_os = "windows")]
+    let use_argfile = args.iter().map(|arg| arg.len() + 3).sum::<usize>() > 30000;
+    #[cfg(not(target_os = "windows"))]
+    let use_argfile = false;
+
+    let mut command = Command::new(java_binary());
+    if use_argfile {
+        let argfile = version_dir.join("launch-args.txt");
+        let mut content = String::new();
+        for arg in &args {
+            content.push_str(&escape_argfile_arg(arg));
+            content.push('\n');
+        }
+        fs::write(&argfile, content).map_err(|e| {
+            format!(
+                "Could not write the launch argument file {}: {}",
+                argfile.display(),
+                e
+            )
+        })?;
+        command.arg(format!("@{}", argfile.display()));
+    } else {
+        command.args(&args);
     }
-    if let Some(f) = stderr_file {
-        command.stderr(f);
-    }
+    command
+        .current_dir(&game_dir_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let child = command.spawn().map_err(|e| {
+    let mut child = command.spawn().map_err(|e| {
         format!(
             "Could not start Java ({}). Install Java {} or newer and make sure `java` is on your PATH.",
             e, required_java
         )
     })?;
 
+    let pid = child.id();
+    if let Some(stdout) = child.stdout.take() {
+        spawn_output_reader(
+            stdout,
+            app.clone(),
+            "stdout",
+            request.version_id.clone(),
+            log_shared.clone(),
+        );
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_output_reader(
+            stderr,
+            app.clone(),
+            "stderr",
+            request.version_id.clone(),
+            log_shared.clone(),
+        );
+    }
+    {
+        let mut slot = state
+            .game
+            .lock()
+            .map_err(|_| "The launcher is busy. Try again.".to_string())?;
+        *slot = Some(GameHandle {
+            version_id: request.version_id.clone(),
+            pid,
+        });
+    }
+    let _ = app.emit(
+        "game-started",
+        serde_json::json!({ "version_id": request.version_id, "pid": pid }),
+    );
+    emit_launch(&app, "started", "Minecraft is starting…", 100);
+
+    // Reap the process so the launcher knows when the game closes.
+    let state_for_thread = state.inner().clone();
+    let app_for_thread = app.clone();
+    let version_for_thread = request.version_id.clone();
+    std::thread::spawn(move || {
+        let status = child.wait();
+        if let Ok(mut slot) = state_for_thread.game.lock() {
+            if slot.as_ref().is_some_and(|handle| handle.pid == pid) {
+                *slot = None;
+            }
+        }
+        let _ = app_for_thread.emit(
+            "game-exited",
+            serde_json::json!({
+                "version_id": version_for_thread,
+                "code": status.ok().and_then(|status| status.code()),
+            }),
+        );
+    });
+
     Ok(LaunchResult {
         success: true,
         message: format!(
             "Minecraft {} is launching (pid {})",
-            request.version_id,
-            child.id()
+            request.version_id, pid
         ),
-        command: Some(format!("java {}", args.join(" "))),
+        command: None,
     })
+}
+
+/// Aikar's client-friendly G1GC tuning. These are standard JVM flags that
+/// reduce GC pauses; none of them touch game files or world data.
+const GAME_JVM_TUNING: &[&str] = &[
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=200",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:+DisableExplicitGC",
+    "-XX:+AlwaysPreTouch",
+    "-XX:G1NewSizePercent=20",
+    "-XX:G1MaxNewSizePercent=40",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:G1ReservePercent=15",
+    "-XX:G1HeapWastePercent=5",
+    "-XX:G1MixedGCCountTarget=4",
+    "-XX:InitiatingHeapOccupancyPercent=15",
+    "-XX:G1MixedGCLiveThresholdPercent=90",
+    "-XX:G1RSetUpdatingPauseTimePercent=5",
+    "-XX:SurvivorRatio=32",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:MaxTenuringThreshold=1",
+];
+
+fn escape_argfile_arg(arg: &str) -> String {
+    if arg.is_empty() || arg.contains([' ', '\t', '"']) {
+        format!("\"{}\"", arg.replace('\\', "\\\\").replace('"', "\\\""))
+    } else {
+        arg.to_string()
+    }
+}
+
+/// Reads a child stream line by line, appends it to the log file and emits it
+/// to the frontend terminal.
+fn spawn_output_reader<R: std::io::Read + Send + 'static>(
+    reader: R,
+    app: tauri::AppHandle,
+    stream: &'static str,
+    version_id: String,
+    log: Arc<std::sync::Mutex<Option<fs::File>>>,
+) {
+    std::thread::spawn(move || {
+        let buffered = BufReader::new(reader);
+        for line in buffered.lines().map_while(Result::ok) {
+            if let Ok(mut guard) = log.lock() {
+                if let Some(file) = guard.as_mut() {
+                    let _ = writeln!(file, "{}", line);
+                    let _ = file.flush();
+                }
+            }
+            let _ = app.emit(
+                "game-log",
+                serde_json::json!({
+                    "version_id": version_id,
+                    "stream": stream,
+                    "line": line,
+                }),
+            );
+        }
+    });
 }
 
 fn java_major_version(output: &str) -> Option<u32> {
@@ -1237,14 +1462,74 @@ fn java_major_version(output: &str) -> Option<u32> {
     None
 }
 
+fn java_binary() -> PathBuf {
+    if let Ok(home) = std::env::var("JAVA_HOME") {
+        if !home.trim().is_empty() {
+            let file = if cfg!(target_os = "windows") {
+                "java.exe"
+            } else {
+                "java"
+            };
+            let candidate = Path::new(&home).join("bin").join(file);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    })
+}
+
 fn detect_java_major() -> Option<u32> {
-    let output = Command::new("java").arg("-version").output().ok()?;
+    let mut command = Command::new(java_binary());
+    command.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let output = command.output().ok()?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
     java_major_version(&text)
+}
+
+fn emit_launch(app: &tauri::AppHandle, stage: &str, message: &str, percent: u8) {
+    let _ = app.emit(
+        "launch-progress",
+        serde_json::json!({
+            "stage": stage,
+            "message": message,
+            "percent": percent,
+        }),
+    );
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn game_status(state: tauri::State<'_, Arc<AppState>>) -> Result<Option<GameStatus>, String> {
+    let slot = state
+        .game
+        .lock()
+        .map_err(|_| "The launcher is busy. Try again.".to_string())?;
+    Ok(slot.as_ref().map(|handle| GameStatus {
+        version_id: handle.version_id.clone(),
+        pid: handle.pid,
+    }))
+}
+
+/// Creates (if needed) and returns the logs folder so the UI can open it.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_logs_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<String, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let logs = game_dir.join("logs");
+    fs::create_dir_all(&logs).map_err(|e| format!("Could not create the logs folder: {}", e))?;
+    Ok(logs.to_string_lossy().to_string())
 }
 
 /// Each version declares the Java runtime it needs. 26.3, for example, uses
@@ -1417,13 +1702,63 @@ fn current_arch() -> &'static str {
     }
 }
 
+fn version_components(value: &str) -> Vec<u64> {
+    value
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse::<u64>().unwrap_or(0))
+        .collect()
+}
+
+fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let left = version_components(a);
+    let right = version_components(b);
+    let length = left.len().max(right.len());
+    for index in 0..length {
+        let l = left.get(index).copied().unwrap_or(0);
+        let r = right.get(index).copied().unwrap_or(0);
+        match l.cmp(&r) {
+            std::cmp::Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
 fn rule_os_matches_for(os: &LibraryRuleOs, os_name: &str, arch: &str) -> bool {
     let name_ok = os.name.as_deref().map_or(true, |name| name == os_name);
     let arch_ok = os.arch.as_deref().map_or(true, |value| value == arch);
-    name_ok && arch_ok
+    let host = current_os_version();
+    let version_ok = os.version.as_deref().map_or(true, |pattern| {
+        if pattern.is_empty() {
+            return true;
+        }
+        regex::Regex::new(pattern)
+            .map(|regex| regex.is_match(&host))
+            .unwrap_or(true)
+    });
+    let range_ok = os.version_range.as_ref().map_or(true, |range| {
+        let min_ok = range.min.as_deref().map_or(true, |min| {
+            compare_versions(&host, min) != std::cmp::Ordering::Less
+        });
+        let max_ok = range.max.as_deref().map_or(true, |max| {
+            compare_versions(&host, max) != std::cmp::Ordering::Greater
+        });
+        min_ok && max_ok
+    });
+    name_ok && arch_ok && version_ok && range_ok
 }
 
 fn should_apply_library_for(lib: &Library, os_name: &str, arch: &str) -> bool {
+    should_apply_library_with_features(lib, os_name, arch, &default_features())
+}
+
+fn should_apply_library_with_features(
+    lib: &Library,
+    os_name: &str,
+    arch: &str,
+    features: &HashMap<String, bool>,
+) -> bool {
     let Some(rules) = &lib.rules else {
         return true;
     };
@@ -1435,7 +1770,15 @@ fn should_apply_library_for(lib: &Library, os_name: &str, arch: &str) -> bool {
             .os
             .as_ref()
             .map_or(true, |os| rule_os_matches_for(os, os_name, arch));
-        if os_match {
+        let features_match = rule.features.as_ref().map_or(true, |value| {
+            value.as_object().is_none_or(|object| {
+                object.iter().all(|(key, expected)| {
+                    let expected = expected.as_bool().unwrap_or(false);
+                    features.get(key).copied().unwrap_or(false) == expected
+                })
+            })
+        });
+        if os_match && features_match {
             match rule.action.as_str() {
                 "allow" => allow = true,
                 "disallow" => allow = false,
@@ -1637,7 +1980,26 @@ fn sha1_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn json_rule_matches(rule: &Value) -> bool {
+fn default_features() -> HashMap<String, bool> {
+    HashMap::new()
+}
+
+fn current_os_version() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        // Windows version rules only distinguish modern Windows from very old
+        // releases. Every supported build is Windows 10 or newer, and a high
+        // patch component satisfies `min` ranges while failing legacy `max`
+        // ranges (which target pre-Windows-10 builds).
+        "10.0.99999".to_string()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        String::new()
+    }
+}
+
+fn json_rule_matches(rule: &Value, features: &HashMap<String, bool>) -> bool {
     if let Some(os) = rule.get("os") {
         if let Some(name) = os.get("name").and_then(|v| v.as_str()) {
             if name != current_os_name() {
@@ -1649,11 +2011,26 @@ fn json_rule_matches(rule: &Value) -> bool {
                 return false;
             }
         }
+        if let Some(version) = os.get("version").and_then(|v| v.as_str()) {
+            if !version.is_empty() {
+                let host = current_os_version();
+                let matches = regex::Regex::new(version)
+                    .map(|pattern| pattern.is_match(&host))
+                    .unwrap_or(false);
+                if !matches {
+                    return false;
+                }
+            }
+        }
     }
-    // We never enable experimental features (demo mode, quick play, ...).
-    if let Some(features) = rule.get("features").and_then(|v| v.as_object()) {
-        for (_key, value) in features {
-            if value.as_bool().unwrap_or(false) {
+    // Every feature the rule mentions must have the requested value. Rules
+    // like `has_custom_resolution: true` should match only when the player
+    // actually enabled a custom window size.
+    if let Some(rule_features) = rule.get("features").and_then(|v| v.as_object()) {
+        for (key, value) in rule_features {
+            let expected = value.as_bool().unwrap_or(false);
+            let actual = features.get(key).copied().unwrap_or(false);
+            if actual != expected {
                 return false;
             }
         }
@@ -1661,7 +2038,7 @@ fn json_rule_matches(rule: &Value) -> bool {
     true
 }
 
-fn collect_arg_values(args: &[Value], out: &mut Vec<String>) {
+fn collect_arg_values(args: &[Value], features: &HashMap<String, bool>, out: &mut Vec<String>) {
     for arg in args {
         match arg {
             Value::String(s) => out.push(s.clone()),
@@ -1671,7 +2048,7 @@ fn collect_arg_values(args: &[Value], out: &mut Vec<String>) {
                     Some(rules) => {
                         let mut allow = false;
                         for rule in rules {
-                            if !json_rule_matches(rule) {
+                            if !json_rule_matches(rule, features) {
                                 continue;
                             }
                             match rule.get("action").and_then(|v| v.as_str()) {
@@ -1707,7 +2084,7 @@ fn jvm_uses_native_subdirs(detail: &VersionDetail) -> bool {
         return false;
     };
     let mut values = Vec::new();
-    collect_arg_values(&arguments.jvm, &mut values);
+    collect_arg_values(&arguments.jvm, &default_features(), &mut values);
     values
         .iter()
         .any(|arg| arg.contains("${natives_directory}/"))
@@ -1740,14 +2117,26 @@ fn platform_native_key() -> String {
 // Download + install a version (libraries, assets, client jar)
 // -----------------------------------------------------------------------------
 
+struct DlProgress {
+    app: tauri::AppHandle,
+    stage: String,
+    label: String,
+    /// Bytes already completed before this file.
+    base: u64,
+    /// Total bytes for the whole operation (0 = indeterminate).
+    total: u64,
+    /// When set, progress is aggregated across several parallel downloads.
+    shared: Option<Arc<std::sync::atomic::AtomicU64>>,
+}
+
 async fn download_file(
     client: &reqwest::Client,
     url: &str,
     dest: &Path,
     expected_size: Option<u64>,
     expected_sha1: Option<&str>,
-    app: &tauri::AppHandle,
-) -> Result<(), String> {
+    progress: Option<&DlProgress>,
+) -> Result<u64, String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -1765,19 +2154,28 @@ async fn download_file(
                 if let Ok(bytes) = fs::read(dest) {
                     let actual = sha1_hex(&bytes);
                     if actual.eq_ignore_ascii_case(expected) {
-                        return Ok(());
+                        if let Some(progress) = progress {
+                            if let Some(shared) = &progress.shared {
+                                shared
+                                    .fetch_add(metadata.len(), std::sync::atomic::Ordering::SeqCst);
+                            }
+                        }
+                        return Ok(metadata.len());
                     }
                 }
             } else {
-                return Ok(());
+                if let Some(progress) = progress {
+                    if let Some(shared) = &progress.shared {
+                        shared.fetch_add(metadata.len(), std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                return Ok(metadata.len());
             }
         }
     }
 
     // Write to a sibling temporary file and rename it into place, so an
-    // interrupted download can never be mistaken for a finished file. Stream
-    // the response instead of buffering it: a client jar should not have to
-    // fit in memory, and a slow connection must not hit a short body timeout.
+    // interrupted download can never be mistaken for a finished file.
     let file_name = dest
         .file_name()
         .ok_or_else(|| format!("Invalid destination path: {}", dest.display()))?;
@@ -1785,6 +2183,42 @@ async fn download_file(
     temp_name.push(".part");
     let temp_path = dest.with_file_name(temp_name);
 
+    let mut last_error = String::from("Download failed.");
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            // Small, growing back-off for transient server/network errors.
+            tokio::time::sleep(std::time::Duration::from_millis(700 * u64::from(attempt))).await;
+        }
+        match download_file_once(
+            client,
+            url,
+            dest,
+            &temp_path,
+            expected_size,
+            expected_sha1,
+            progress,
+        )
+        .await
+        {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => {
+                last_error = error;
+                let _ = fs::remove_file(&temp_path);
+            }
+        }
+    }
+    Err(last_error)
+}
+
+async fn download_file_once(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    temp_path: &Path,
+    expected_size: Option<u64>,
+    expected_sha1: Option<&str>,
+    progress: Option<&DlProgress>,
+) -> Result<u64, String> {
     let mut response = client
         .get(url)
         .send()
@@ -1793,74 +2227,85 @@ async fn download_file(
         .error_for_status()
         .map_err(|e| format!("Download failed for {}: {}", url, e))?;
 
-    let mut output = fs::File::create(&temp_path).map_err(|e| e.to_string())?;
-    let result = async {
-        use sha1::{Digest, Sha1};
+    let mut output = fs::File::create(temp_path).map_err(|e| e.to_string())?;
+    use sha1::{Digest, Sha1};
 
-        let mut hasher = Sha1::new();
-        let mut downloaded: u64 = 0;
-        while let Some(chunk) = response
-            .chunk()
+    let mut hasher = Sha1::new();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = std::time::Instant::now();
+
+    loop {
+        // A connection that stops sending data must not hang the installer
+        // forever. Abort after a minute without a chunk and let the retry
+        // wrapper try again.
+        let chunk = tokio::time::timeout(std::time::Duration::from_secs(60), response.chunk())
             .await
-            .map_err(|e| format!("Download failed for {}: {}", url, e))?
-        {
-            output
-                .write_all(&chunk)
-                .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
-            hasher.update(&chunk);
-            downloaded += chunk.len() as u64;
-            let total = expected_size.unwrap_or(downloaded).max(1);
-            emit_install(
-                &app,
-                "download",
-                format!("Downloading {}", url),
-                downloaded,
-                total,
-            );
-            if expected_size.is_some_and(|size| downloaded > size) {
-                return Err(format!(
-                    "Downloaded file is larger than expected (limit {} bytes).",
-                    expected_size.unwrap_or_default()
-                ));
+            .map_err(|_| format!("Download stalled for {}: no data for 60 seconds.", url))?
+            .map_err(|e| format!("Download failed for {}: {}", url, e))?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        output
+            .write_all(&chunk)
+            .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
+        hasher.update(&chunk);
+        downloaded += chunk.len() as u64;
+        if expected_size.is_some_and(|size| downloaded > size) {
+            return Err(format!(
+                "Downloaded file is larger than expected (limit {} bytes).",
+                expected_size.unwrap_or_default()
+            ));
+        }
+        if let Some(progress) = progress {
+            // Throttle events so a fast disk does not flood the UI.
+            if last_emit.elapsed().as_millis() >= 90 {
+                last_emit = std::time::Instant::now();
+                let reported = if let Some(shared) = &progress.shared {
+                    shared.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::SeqCst)
+                        + chunk.len() as u64
+                } else {
+                    downloaded
+                };
+                emit_install(
+                    &progress.app,
+                    &progress.stage,
+                    progress.label.clone(),
+                    progress.base + reported,
+                    progress.total,
+                );
             }
         }
-        output.flush().map_err(|e| e.to_string())?;
-        drop(output);
-
-        if let Some(size) = expected_size {
-            if downloaded != size {
-                return Err(format!(
-                    "Downloaded file has the wrong size (expected {} bytes, got {}).",
-                    size, downloaded
-                ));
-            }
-        }
-        if let Some(expected) = expected_sha1 {
-            let actual: String = hasher
-                .finalize()
-                .iter()
-                .map(|byte| format!("{:02x}", byte))
-                .collect();
-            if !actual.eq_ignore_ascii_case(expected) {
-                return Err(format!(
-                    "Downloaded file failed its integrity check (expected SHA-1 {}, got {}).",
-                    expected, actual
-                ));
-            }
-        }
-
-        if dest.exists() {
-            fs::remove_file(dest).map_err(|e| e.to_string())?;
-        }
-        fs::rename(&temp_path, dest).map_err(|e| e.to_string())?;
-        Ok(())
     }
-    .await;
+    output.flush().map_err(|e| e.to_string())?;
+    drop(output);
 
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
+    if let Some(size) = expected_size {
+        if downloaded != size {
+            return Err(format!(
+                "Downloaded file has the wrong size (expected {} bytes, got {}).",
+                size, downloaded
+            ));
+        }
     }
-    result
+    if let Some(expected) = expected_sha1 {
+        let actual: String = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{:02x}", byte))
+            .collect();
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(format!(
+                "Downloaded file failed its integrity check (expected SHA-1 {}, got {}).",
+                expected, actual
+            ));
+        }
+    }
+
+    if dest.exists() {
+        fs::remove_file(dest).map_err(|e| e.to_string())?;
+    }
+    fs::rename(temp_path, dest).map_err(|e| e.to_string())?;
+    Ok(downloaded)
 }
 
 fn emit_install(app: &tauri::AppHandle, stage: &str, message: String, current: u64, total: u64) {
@@ -1985,7 +2430,7 @@ async fn install_version(
         &idx_path,
         Some(asset_index.size),
         Some(&asset_index.sha1),
-        &app,
+        None,
     )
     .await?;
 
@@ -2003,7 +2448,7 @@ async fn install_version(
                         &log_path,
                         Some(file.size),
                         Some(&file.sha1),
-                        &app,
+                        None,
                     )
                     .await;
                 }
@@ -2039,28 +2484,30 @@ async fn install_version(
         asset_objects.push((hash.to_string(), prefix, size));
     }
 
-    // 3. Compute total work: client + libraries/natives + asset index + assets.
+    // 3. Compute total work in bytes so the bar reflects the whole download
+    // instead of jumping around with the file count.
     let libraries: Vec<&Library> = detail
         .libraries
         .iter()
         .filter(|lib| library_applies(lib))
         .collect();
-    let mut total: u64 = 2; // client jar + asset index
+    let mut total: u64 = asset_index.size + client.size;
     for lib in &libraries {
-        if lib
+        if let Some(artifact) = lib
             .downloads
             .as_ref()
             .and_then(|downloads| downloads.artifact.as_ref())
-            .is_some()
         {
-            total += 1;
+            total += artifact.size;
         }
-        if old_native_classifier(lib).is_some() {
-            total += 1;
+        if let Some(native) = old_native_classifier(lib) {
+            total += native.size;
         }
     }
-    total += asset_objects.len() as u64;
-    let mut done: u64 = 1; // the asset index is already downloaded
+    for (_hash, _prefix, size) in &asset_objects {
+        total += *size;
+    }
+    let mut done: u64 = asset_index.size;
 
     // 4. Client JAR
     emit_install(
@@ -2071,16 +2518,22 @@ async fn install_version(
         total,
     );
     let jar = ver_dir.join(format!("{}.jar", version_id));
-    download_file(
+    done += download_file(
         &http,
         &client.url,
         &jar,
         Some(client.size),
         Some(&client.sha1),
-        &app,
+        Some(&DlProgress {
+            app: app.clone(),
+            stage: "client".to_string(),
+            label: "Downloading Minecraft client…".to_string(),
+            base: done,
+            total,
+            shared: None,
+        }),
     )
     .await?;
-    done += 1;
 
     // 5. Libraries, including native libraries for this OS and CPU.
     let lib_dir = libraries_dir(&game_dir);
@@ -2095,13 +2548,20 @@ async fn install_version(
             .and_then(|downloads| downloads.artifact.as_ref())
         {
             let destination = lib_dir.join(&artifact.path);
-            download_file(
+            done += download_file(
                 &http,
                 &artifact.url,
                 &destination,
                 Some(artifact.size),
                 Some(&artifact.sha1),
-                &app,
+                Some(&DlProgress {
+                    app: app.clone(),
+                    stage: "libraries".to_string(),
+                    label: "Downloading libraries…".to_string(),
+                    base: done,
+                    total,
+                    shared: None,
+                }),
             )
             .await?;
             if maven_classifier(lib).is_some() {
@@ -2112,27 +2572,32 @@ async fn install_version(
                 };
                 extract_natives(&destination, &extract_to)?;
             }
-            done += 1;
         }
 
         // Older metadata stores natives in a separate classifier map. Those
         // versions expect the files at the root of the natives folder.
         if let Some(native_download) = old_native_classifier(lib) {
             let destination = lib_dir.join(&native_download.path);
-            download_file(
+            done += download_file(
                 &http,
                 &native_download.url,
                 &destination,
                 Some(native_download.size),
                 Some(&native_download.sha1),
-                &app,
+                Some(&DlProgress {
+                    app: app.clone(),
+                    stage: "libraries".to_string(),
+                    label: "Downloading libraries…".to_string(),
+                    base: done,
+                    total,
+                    shared: None,
+                }),
             )
             .await?;
             extract_natives(&destination, &natives_dir)?;
-            done += 1;
         }
 
-        if index % 4 == 0 || index + 1 == libraries.len() {
+        if index % 8 == 0 || index + 1 == libraries.len() {
             emit_install(
                 &app,
                 "libraries",
@@ -2143,34 +2608,81 @@ async fn install_version(
         }
     }
 
-    // 6. Download individual assets. A single missing sound or language file
-    // Asset files are best-effort: one missing sound file shouldn't kill the
-    // install, but a large number of failures means the install is broken.
+    // 6. Download individual assets, eight at a time. A single missing sound
+    // or language file shouldn't kill the install, but a large number of
+    // failures means the install is broken.
     let obj_root = assets.join("objects");
     let mut asset_failures = 0u64;
-    for (index, (hash, prefix, size)) in asset_objects.iter().enumerate() {
-        let destination = obj_root.join(prefix).join(hash);
-        if !destination.exists() {
+    let mut tasks: tokio::task::JoinSet<(u64, Result<u64, String>)> = tokio::task::JoinSet::new();
+    let mut next_asset = 0usize;
+    let mut completed_assets = 0usize;
+    let concurrency = 8usize;
+    // All parallel asset workers add their bytes to one counter, so the bar
+    // moves smoothly instead of jumping once per file.
+    let asset_bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    loop {
+        while tasks.len() < concurrency && next_asset < asset_objects.len() {
+            let (hash, prefix, size) = asset_objects[next_asset].clone();
+            next_asset += 1;
+            let destination = obj_root.join(&prefix).join(&hash);
             let url = format!(
                 "https://resources.download.minecraft.net/{}/{}",
                 prefix, hash
             );
-            if download_file(&http, &url, &destination, Some(*size), Some(hash), &app)
-                .await
-                .is_err()
-            {
-                asset_failures += 1;
-            }
-        }
-        done += 1;
-        if index % 25 == 0 || index + 1 == asset_objects.len() {
-            emit_install(
-                &app,
-                "assets",
-                format!("Downloading assets ({}/{})", index + 1, asset_objects.len()),
-                done,
+            let client = http.clone();
+            let progress = DlProgress {
+                app: app.clone(),
+                stage: "assets".to_string(),
+                label: format!(
+                    "Downloading assets ({}/{})",
+                    completed_assets + tasks.len() + 1,
+                    asset_objects.len()
+                ),
+                base: done,
                 total,
-            );
+                shared: Some(asset_bytes.clone()),
+            };
+            tasks.spawn(async move {
+                let result = download_file(
+                    &client,
+                    &url,
+                    &destination,
+                    Some(size),
+                    Some(&hash),
+                    Some(&progress),
+                )
+                .await;
+                (size, result)
+            });
+        }
+        if tasks.is_empty() {
+            break;
+        }
+        if let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok((_size, Ok(_))) => {}
+                Ok((_size, Err(_))) => {
+                    asset_failures += 1;
+                }
+                Err(_) => {
+                    asset_failures += 1;
+                }
+            }
+            completed_assets += 1;
+            if completed_assets % 4 == 0 || completed_assets == asset_objects.len() {
+                let reported = asset_bytes.load(std::sync::atomic::Ordering::SeqCst);
+                emit_install(
+                    &app,
+                    "assets",
+                    format!(
+                        "Downloading assets ({}/{})",
+                        completed_assets,
+                        asset_objects.len()
+                    ),
+                    (done + reported).min(total),
+                    total,
+                );
+            }
         }
     }
 
@@ -2179,6 +2691,33 @@ async fn install_version(
             "Installation stopped: {} asset files could not be downloaded.",
             asset_failures
         ));
+    }
+
+    // 7. Pre-1.6 versions read a flat `assets/<name>/...` tree instead of the
+    // hashed object store. Build a virtual copy from the index.
+    if matches!(detail.assets.as_deref(), Some("legacy") | Some("pre-1.6")) {
+        let name = detail.assets.clone().unwrap_or_default();
+        let virtual_dir = assets.join("virtual").join(&name);
+        for (object_name, object) in objects {
+            let Some(hash) = object.get("hash").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            let prefix = hash.get(..2).unwrap_or(hash);
+            let source = obj_root.join(prefix).join(hash);
+            if !source.exists() {
+                continue;
+            }
+            let destination = virtual_dir.join(object_name);
+            if destination.exists() {
+                continue;
+            }
+            if let Some(parent) = destination.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if fs::hard_link(&source, &destination).is_err() {
+                let _ = fs::copy(&source, &destination);
+            }
+        }
     }
 
     // Write the version JSON last, so a partial download never looks installed.
@@ -2194,6 +2733,682 @@ async fn install_version(
     );
     Ok(format!("Installed Minecraft {}", version_id))
 }
+
+/// Removes an installed version folder. Shared libraries and assets are kept
+/// because other versions rely on them.
+#[tauri::command(rename_all = "snake_case")]
+async fn uninstall_version(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+) -> Result<(), String> {
+    if version_id.is_empty()
+        || version_id.contains("..")
+        || version_id.contains('/')
+        || version_id.contains('\\')
+    {
+        return Err("Invalid version id.".to_string());
+    }
+    {
+        let slot = state
+            .game
+            .lock()
+            .map_err(|_| "The launcher is busy. Try again.".to_string())?;
+        if slot
+            .as_ref()
+            .is_some_and(|handle| handle.version_id == version_id)
+        {
+            return Err("Close Minecraft before uninstalling this version.".to_string());
+        }
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = versions_dir(&game_dir).join(&version_id);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Could not remove {}: {}", dir.display(), e))?;
+    }
+    Ok(())
+}
+
+// -----------------------------------------------------------------------------
+// Mods (Modrinth + CurseForge)
+// -----------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModHit {
+    pub source: String,
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub author: String,
+    pub categories: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModFile {
+    pub url: String,
+    pub filename: String,
+    pub size: u64,
+    pub sha1: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModVersion {
+    pub id: String,
+    pub name: String,
+    pub version_number: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub file: ModFile,
+    /// Required dependency project ids.
+    pub required: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModEntry {
+    pub file_name: String,
+    pub name: String,
+    pub size: u64,
+    pub enabled: bool,
+}
+
+fn mods_dir(game_dir: &Path) -> PathBuf {
+    game_dir.join("mods")
+}
+
+fn safe_file_name(name: &str) -> String {
+    Path::new(name)
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| "mod.jar".to_string())
+}
+
+fn curseforge_loader_id(loader: &str) -> Option<u32> {
+    match loader {
+        "forge" => Some(1),
+        "fabric" => Some(4),
+        "quilt" => Some(5),
+        "neoforge" => Some(6),
+        _ => None,
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn search_mods(
+    state: tauri::State<'_, Arc<AppState>>,
+    source: String,
+    query: String,
+    game_version: String,
+    loader: String,
+    api_key: Option<String>,
+    offset: Option<u32>,
+) -> Result<Vec<ModHit>, String> {
+    let offset = offset.unwrap_or(0);
+    if source == "curseforge" {
+        let Some(key) = api_key.filter(|key| !key.trim().is_empty()) else {
+            return Err(
+                "CurseForge needs a free API key. Add one in Settings → Mods to search CurseForge."
+                    .to_string(),
+            );
+        };
+        let mut url = reqwest::Url::parse("https://api.curseforge.com/v1/mods/search")
+            .map_err(|e| e.to_string())?;
+        {
+            let mut params = url.query_pairs_mut();
+            params.append_pair("gameId", "432");
+            params.append_pair("classId", "6");
+            params.append_pair("searchFilter", &query);
+            params.append_pair("sortField", "2"); // popularity
+            params.append_pair("sortOrder", "desc");
+            params.append_pair("index", &offset.to_string());
+            params.append_pair("pageSize", "20");
+            if !game_version.is_empty() {
+                params.append_pair("gameVersion", &game_version);
+            }
+            if let Some(loader_id) = curseforge_loader_id(&loader) {
+                params.append_pair("modLoaderType", &loader_id.to_string());
+            }
+        }
+        let text = state
+            .http
+            .get(url)
+            .header("x-api-key", key)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach CurseForge: {}", e))?
+            .error_for_status()
+            .map_err(|e| format!("CurseForge returned an error: {}", e))?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in parsed
+            .get("data")
+            .and_then(|data| data.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let id = item
+                .get("id")
+                .and_then(|value| value.as_u64())
+                .unwrap_or_default()
+                .to_string();
+            let author = item
+                .get("authors")
+                .and_then(|authors| authors.as_array())
+                .and_then(|authors| authors.first())
+                .and_then(|author| author.get("name"))
+                .and_then(|name| name.as_str())
+                .unwrap_or("Unknown")
+                .to_string();
+            out.push(ModHit {
+                source: "curseforge".to_string(),
+                id,
+                name: item
+                    .get("name")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("Unnamed mod")
+                    .to_string(),
+                description: item
+                    .get("summary")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                icon_url: item
+                    .get("logo")
+                    .and_then(|logo| logo.get("thumbnailUrl").or_else(|| logo.get("url")))
+                    .and_then(|value| value.as_str())
+                    .map(|value| value.to_string()),
+                downloads: item
+                    .get("downloadCount")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0),
+                author,
+                categories: item
+                    .get("categories")
+                    .and_then(|value| value.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|category| category.get("name").and_then(|name| name.as_str()))
+                    .map(|name| name.to_string())
+                    .collect(),
+            });
+        }
+        return Ok(out);
+    }
+
+    // Modrinth search.
+    let mut facets: Vec<Vec<String>> = vec![vec!["project_type:mod".to_string()]];
+    if !game_version.is_empty() {
+        facets.push(vec![format!("versions:{}", game_version)]);
+    }
+    if !loader.is_empty() && loader != "vanilla" {
+        facets.push(vec![format!("categories:{}", loader)]);
+    }
+    let facets_json = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
+    let mut url =
+        reqwest::Url::parse("https://api.modrinth.com/v2/search").map_err(|e| e.to_string())?;
+    {
+        let mut params = url.query_pairs_mut();
+        params.append_pair("query", &query);
+        params.append_pair("facets", &facets_json);
+        params.append_pair("limit", "20");
+        params.append_pair("offset", &offset.to_string());
+        params.append_pair("index", "relevance");
+    }
+    let text = state
+        .http
+        .get(url)
+        .header(
+            "User-Agent",
+            "FlintLauncher/1.0.4 (github.com/hasaanamerravid-source/FlintLauncher)",
+        )
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Modrinth: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Modrinth returned an error: {}", e))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    for hit in parsed
+        .get("hits")
+        .and_then(|hits| hits.as_array())
+        .into_iter()
+        .flatten()
+    {
+        out.push(ModHit {
+            source: "modrinth".to_string(),
+            id: hit
+                .get("project_id")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            name: hit
+                .get("title")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Unnamed mod")
+                .to_string(),
+            description: hit
+                .get("description")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            icon_url: hit
+                .get("icon_url")
+                .and_then(|value| value.as_str())
+                .map(|value| value.to_string()),
+            downloads: hit
+                .get("downloads")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            author: hit
+                .get("author")
+                .and_then(|value| value.as_str())
+                .unwrap_or("Unknown")
+                .to_string(),
+            categories: hit
+                .get("categories")
+                .and_then(|value| value.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|category| category.as_str())
+                .map(|category| category.to_string())
+                .collect(),
+        });
+    }
+    Ok(out)
+}
+
+async fn modrinth_versions_for(
+    client: &reqwest::Client,
+    project_id: &str,
+    game_version: &str,
+    loader: &str,
+) -> Result<Vec<Value>, String> {
+    let mut url = reqwest::Url::parse(&format!(
+        "https://api.modrinth.com/v2/project/{}/version",
+        project_id
+    ))
+    .map_err(|e| e.to_string())?;
+    {
+        let mut params = url.query_pairs_mut();
+        if !game_version.is_empty() {
+            params.append_pair("game_versions", &format!("[\"{}\"]", game_version));
+        }
+        if !loader.is_empty() && loader != "vanilla" {
+            params.append_pair("loaders", &format!("[\"{}\"]", loader));
+        }
+    }
+    let text = client
+        .get(url)
+        .header("User-Agent", "FlintLauncher/1.0.4")
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Modrinth: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Modrinth returned an error: {}", e))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(parsed.as_array().cloned().unwrap_or_default())
+}
+
+fn mod_version_from_json(version: &Value) -> Option<ModVersion> {
+    let file = version
+        .get("files")
+        .and_then(|files| files.as_array())
+        .and_then(|files| {
+            files
+                .iter()
+                .find(|file| file.get("primary").and_then(|p| p.as_bool()) == Some(true))
+                .or_else(|| files.first())
+        })?;
+    Some(ModVersion {
+        id: version
+            .get("id")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        name: version
+            .get("name")
+            .and_then(|value| value.as_str())
+            .unwrap_or("Mod")
+            .to_string(),
+        version_number: version
+            .get("version_number")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        game_versions: version
+            .get("game_versions")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str())
+            .map(|value| value.to_string())
+            .collect(),
+        loaders: version
+            .get("loaders")
+            .and_then(|value| value.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str())
+            .map(|value| value.to_string())
+            .collect(),
+        file: ModFile {
+            url: file
+                .get("url")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            filename: safe_file_name(
+                file.get("filename")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("mod.jar"),
+            ),
+            size: file
+                .get("size")
+                .and_then(|value| value.as_u64())
+                .unwrap_or(0),
+            sha1: file
+                .get("hashes")
+                .and_then(|hashes| hashes.get("sha1"))
+                .and_then(|value| value.as_str())
+                .map(|value| value.to_string()),
+        },
+        required: version
+            .get("dependencies")
+            .and_then(|dependencies| dependencies.as_array())
+            .into_iter()
+            .flatten()
+            .filter(|dependency| {
+                dependency
+                    .get("dependency_type")
+                    .and_then(|value| value.as_str())
+                    == Some("required")
+            })
+            .filter_map(|dependency| {
+                dependency
+                    .get("project_id")
+                    .and_then(|value| value.as_str())
+                    .map(|value| value.to_string())
+            })
+            .collect(),
+    })
+}
+
+/// Latest matching version for a project (used for required dependencies).
+async fn latest_modrinth_version(
+    client: &reqwest::Client,
+    project_id: &str,
+    game_version: &str,
+    loader: &str,
+) -> Result<Option<ModVersion>, String> {
+    let versions = modrinth_versions_for(client, project_id, game_version, loader).await?;
+    Ok(versions.first().and_then(mod_version_from_json))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn list_mods_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<ModEntry>, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = mods_dir(&game_dir);
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let enabled = !file_name.ends_with(".disabled");
+            if !(file_name.ends_with(".jar") || file_name.ends_with(".jar.disabled")) {
+                continue;
+            }
+            let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            let name = file_name
+                .trim_end_matches(".disabled")
+                .trim_end_matches(".jar")
+                .to_string();
+            out.push(ModEntry {
+                file_name,
+                name,
+                size,
+                enabled,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn delete_mod(
+    state: tauri::State<'_, Arc<AppState>>,
+    file_name: String,
+) -> Result<(), String> {
+    let safe = safe_file_name(&file_name);
+    if safe != file_name || !safe.contains(".jar") {
+        return Err("Invalid mod file name.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let path = mods_dir(&game_dir).join(&safe);
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("Could not remove the mod: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn install_mod(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    source: String,
+    project_id: String,
+    version_id: Option<String>,
+    game_version: String,
+    loader: String,
+    api_key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let http = state.http.clone();
+    let dir = mods_dir(&game_dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut installed_files: Vec<String> = Vec::new();
+    let mut progress_index = 0u64;
+
+    if source == "curseforge" {
+        let Some(key) = api_key.filter(|key| !key.trim().is_empty()) else {
+            return Err("CurseForge needs an API key. Add one in Settings → Mods.".to_string());
+        };
+        let file_id = match version_id {
+            Some(id) => id,
+            None => {
+                let mut url = reqwest::Url::parse(&format!(
+                    "https://api.curseforge.com/v1/mods/{}/files",
+                    project_id
+                ))
+                .map_err(|e| e.to_string())?;
+                {
+                    let mut params = url.query_pairs_mut();
+                    params.append_pair("pageSize", "1");
+                    params.append_pair("index", "0");
+                    if !game_version.is_empty() {
+                        params.append_pair("gameVersion", &game_version);
+                    }
+                    if let Some(loader_id) = curseforge_loader_id(&loader) {
+                        params.append_pair("modLoaderType", &loader_id.to_string());
+                    }
+                }
+                let text = http
+                    .get(url)
+                    .header("x-api-key", &key)
+                    .send()
+                    .await
+                    .map_err(|e| format!("Could not reach CurseForge: {}", e))?
+                    .error_for_status()
+                    .map_err(|e| format!("CurseForge returned an error: {}", e))?
+                    .text()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                parsed
+                    .get("data")
+                    .and_then(|data| data.as_array())
+                    .and_then(|files| files.first())
+                    .and_then(|file| file.get("id"))
+                    .and_then(|id| id.as_u64())
+                    .ok_or_else(|| {
+                        "No CurseForge file matches this Minecraft version and loader.".to_string()
+                    })?
+                    .to_string()
+            }
+        };
+        let url = format!(
+            "https://api.curseforge.com/v1/mods/{}/files/{}",
+            project_id, file_id
+        );
+        let text = http
+            .get(url)
+            .header("x-api-key", key)
+            .send()
+            .await
+            .map_err(|e| format!("Could not reach CurseForge: {}", e))?
+            .error_for_status()
+            .map_err(|e| format!("CurseForge returned an error: {}", e))?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let data = parsed
+            .get("data")
+            .ok_or_else(|| "CurseForge did not return file details.".to_string())?;
+        let file_name = safe_file_name(
+            data.get("fileName")
+                .and_then(|value| value.as_str())
+                .unwrap_or("mod.jar"),
+        );
+        let download_url = data
+            .get("downloadUrl")
+            .and_then(|value| value.as_str())
+            .map(|value| value.to_string())
+            .or_else(|| {
+                data.get("id").and_then(|value| value.as_u64()).map(|id| {
+                    format!(
+                        "https://edge.forgecdn.net/files/{}/{}/{}",
+                        id / 1000,
+                        id % 1000,
+                        file_name
+                    )
+                })
+            })
+            .ok_or_else(|| "CurseForge did not provide a download URL.".to_string())?;
+        let destination = dir.join(&file_name);
+        let expected_size = data
+            .get("fileLength")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0);
+        download_file(
+            &http,
+            &download_url,
+            &destination,
+            if expected_size > 0 {
+                Some(expected_size)
+            } else {
+                None
+            },
+            None,
+            Some(&DlProgress {
+                app: app.clone(),
+                stage: "mods".to_string(),
+                label: format!("Installing {}", file_name),
+                base: 0,
+                total: expected_size.max(1),
+                shared: None,
+            }),
+        )
+        .await?;
+        installed_files.push(file_name);
+        return Ok(installed_files);
+    }
+
+    // Modrinth. Follow required dependencies (Fabric API, etc.).
+    let mut queue: std::collections::VecDeque<(String, Option<String>)> =
+        std::collections::VecDeque::new();
+    queue.push_back((project_id, version_id));
+    let mut visited: HashSet<String> = HashSet::new();
+    while let Some((project, requested_version)) = queue.pop_front() {
+        if !visited.insert(project.clone()) {
+            continue;
+        }
+        if visited.len() > 12 {
+            break;
+        }
+        let version = if let Some(id) = requested_version {
+            let url = format!("https://api.modrinth.com/v2/version/{}", id);
+            let text = http
+                .get(url)
+                .header("User-Agent", "FlintLauncher/1.0.4")
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .error_for_status()
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            mod_version_from_json(&value)
+        } else {
+            latest_modrinth_version(&http, &project, &game_version, &loader).await?
+        };
+        let Some(version) = version else {
+            continue;
+        };
+
+        for dependency in version.required.clone() {
+            if !visited.contains(&dependency) {
+                queue.push_back((dependency, None));
+            }
+        }
+
+        let destination = dir.join(&version.file.filename);
+        download_file(
+            &http,
+            &version.file.url,
+            &destination,
+            Some(version.file.size).filter(|size| *size > 0),
+            version.file.sha1.as_deref(),
+            Some(&DlProgress {
+                app: app.clone(),
+                stage: "mods".to_string(),
+                label: format!("Installing {}", version.file.filename),
+                base: 0,
+                total: version.file.size.max(1),
+                shared: None,
+            }),
+        )
+        .await?;
+        progress_index += 1;
+        emit_install(
+            &app,
+            "mods",
+            format!("Installed {}", version.file.filename),
+            progress_index,
+            progress_index.max(1),
+        );
+        installed_files.push(version.file.filename);
+    }
+    Ok(installed_files)
+}
+
+/// Required Modrinth dependency project ids for a project's newest version.
 
 // Restart the whole app (used after applying an update).
 #[tauri::command(rename_all = "snake_case")]
@@ -2213,6 +3428,8 @@ pub fn run() {
                 profiles: RwLock::new(Vec::new()),
                 game_dir: RwLock::new(std::env::temp_dir().join("flintlauncher")),
                 http: reqwest::Client::new(),
+                game: std::sync::Mutex::new(None),
+                launching: std::sync::atomic::AtomicBool::new(false),
             }
         })))
         .invoke_handler(tauri::generate_handler![
@@ -2231,9 +3448,16 @@ pub fn run() {
             create_offline_profile,
             login_offline,
             launch_game,
+            game_status,
             check_java_installed,
             install_version,
             install_loader_version,
+            uninstall_version,
+            open_logs_dir,
+            search_mods,
+            install_mod,
+            list_mods_dir,
+            delete_mod,
             restart_app,
         ])
         .run(tauri::generate_context!())
@@ -2243,8 +3467,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        VersionDetail, classifier_arch_allowed_for, java_major_version, library_applies_for,
-        native_category, native_classifier_allowed_for,
+        VersionDetail, classifier_arch_allowed_for, compare_versions, java_major_version,
+        json_rule_matches, library_applies_for, native_category, native_classifier_allowed_for,
     };
 
     #[test]
@@ -2471,5 +3695,30 @@ mod tests {
     fn rejects_unknown_output() {
         assert_eq!(java_major_version("no version here"), None);
         assert_eq!(java_major_version("java version \"\""), None);
+    }
+
+    #[test]
+    fn compares_dotted_versions_numerically() {
+        assert_eq!(
+            compare_versions("10.0.99999", "10.0.17134"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("10.0.1", "10.0.1"),
+            std::cmp::Ordering::Equal
+        );
+        assert_eq!(compare_versions("9.9", "10.0"), std::cmp::Ordering::Less);
+    }
+
+    #[test]
+    fn matches_feature_rules_only_when_requested() {
+        let rule = serde_json::json!({
+            "action": "allow",
+            "features": { "has_custom_resolution": true }
+        });
+        let mut features = super::default_features();
+        assert!(!json_rule_matches(&rule, &features));
+        features.insert("has_custom_resolution".to_string(), true);
+        assert!(json_rule_matches(&rule, &features));
     }
 }

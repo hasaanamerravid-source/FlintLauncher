@@ -15,10 +15,12 @@ import {
   fetchLoaderVersions,
   installLoader,
   openInstallDialog,
+  uninstallVersion,
+  gameRunning,
 } from "../store";
 import type { McVersion } from "../types";
 import Modal from "./Modal";
-import { Folder, Plus } from "./Icons";
+import { Folder, Plus, Trash } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
 
 const ICON_CHOICES = ["⛏️", "🌍", "🎮", "🧱", "🐉", "🌿"];
@@ -49,6 +51,7 @@ function InstallationsTab() {
   const [loaderVersions, setLoaderVersions] = createSignal<string[]>([]);
   const [loaderVersion, setLoaderVersion] = createSignal("");
   const [loadingLoaders, setLoadingLoaders] = createSignal(false);
+  const [confirmUninstall, setConfirmUninstall] = createSignal<McVersion | null>(null);
 
   createEffect(() => {
     if (pickerOpen()) {
@@ -172,11 +175,31 @@ function InstallationsTab() {
                 </button>
                 <button
                   type="button"
+                  class="icon-button icon-button--danger"
+                  title={
+                    gameRunning()?.version_id === version.id
+                      ? "Close Minecraft before removing this version"
+                      : "Uninstall this version"
+                  }
+                  disabled={gameRunning()?.version_id === version.id}
+                  onClick={() => setConfirmUninstall(version)}
+                >
+                  <Trash size={16} />
+                </button>
+                <button
+                  type="button"
                   class="btn btn--play"
-                  disabled={launching() && selectedVersion() === version.id}
+                  disabled={
+                    (launching() && selectedVersion() === version.id) ||
+                    Boolean(gameRunning())
+                  }
                   onClick={() => launchVersion(version.id)}
                 >
-                  {launching() && selectedVersion() === version.id ? "…" : "PLAY"}
+                  {gameRunning()?.version_id === version.id
+                    ? "RUNNING"
+                    : launching() && selectedVersion() === version.id
+                      ? "…"
+                      : "PLAY"}
                 </button>
               </div>
             )}
@@ -333,6 +356,43 @@ function InstallationsTab() {
             </button>
           </div>
         </Modal>
+      </Show>
+
+      <Show when={confirmUninstall()}>
+        {(version) => (
+          <Modal
+            title={`Remove Minecraft ${version().id}?`}
+            subtitle="This cannot be undone"
+            width="430px"
+            onClose={() => setConfirmUninstall(null)}
+          >
+            <p class="install-state-text">
+              The version folder will be deleted. Shared libraries, assets, worlds, and other
+              installed versions are not touched.
+            </p>
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="btn btn--ghost"
+                onClick={() => setConfirmUninstall(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="btn btn--danger"
+                onClick={() => {
+                  const id = version().id;
+                  setConfirmUninstall(null);
+                  void uninstallVersion(id);
+                }}
+              >
+                <Trash size={15} />
+                Remove version
+              </button>
+            </div>
+          </Modal>
+        )}
       </Show>
     </div>
   );
