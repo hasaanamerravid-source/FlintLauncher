@@ -122,7 +122,7 @@ jobs:
             - Real toggle switches replace On/Off text buttons across Settings.
             - Long lists use content-visibility, wallpapers load lazily, and the selected wallpaper is preloaded.
             - Page transitions, button/card motion, a progress shimmer, and a proper toast stack, all disabled by Reduce motion.
-            - CI now builds macOS on `macos-14` and verifies every release asset and `latest.json` key before the draft can be published.
+            - CI now builds macOS on `macos-latest` and verifies every release asset and `latest.json` key before the draft can be published.
 
             Requires the Java runtime declared by each version (Java 25 for 26.3). Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

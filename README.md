@@ -34,7 +34,7 @@
 - **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+Enter, Ctrl+`, Ctrl+, and Ctrl+1–5).
 - **RAM slider tied to the machine.** The maximum is installed memory minus 1 GB (capped at 32 GB), with dynamic presets and the total shown in Settings.
 - **Performance and polish.** Long lists use `content-visibility`, wallpapers load lazily and the selected one is preloaded, page/card/button animations and a toast stack were added (all disabled by Reduce motion), and an error boundary replaces raw stack traces with a recovery screen.
-- **Release engineering.** macOS now builds on `macos-14`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
+- **Release engineering.** macOS now builds on `macos-latest`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
 
 ## What changed in 1.0.5
 
