@@ -884,10 +884,11 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
                 continue;
             }
             let id = entry.file_name().to_string_lossy().to_string();
-            let json_path = path.join(format!("{}.json", id));
-            if !json_path.exists() {
+            // Verify this version is actually fully installed (jar + asset index).
+            if !is_version_fully_installed(Path::new(&game_dir), &id) {
                 continue;
             }
+            let json_path = path.join(format!("{}.json", id));
             let raw = fs::read_to_string(&json_path).unwrap_or_default();
             let Ok(v) = serde_json::from_str::<Value>(&raw) else {
                 continue;
@@ -920,17 +921,13 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
     Ok(out)
 }
 
-// True only when the client jar, version json and asset index all exist locally.
-#[tauri::command(rename_all = "snake_case")]
-async fn is_version_installed(
-    state: tauri::State<'_, Arc<AppState>>,
-    version_id: String,
-) -> Result<bool, String> {
-    let game_dir = state.game_dir.read().await.clone();
-    let ver_dir = versions_dir(&game_dir).join(&version_id);
+/// Returns true only when the client jar, version json and asset index all exist locally.
+/// Handles inheritsFrom for loader versions (Fabric, Forge, etc.).
+fn is_version_fully_installed(game_dir: &Path, version_id: &str) -> bool {
+    let ver_dir = versions_dir(game_dir).join(version_id);
     let json_path = ver_dir.join(format!("{}.json", version_id));
     if !json_path.exists() {
-        return Ok(false);
+        return false;
     }
 
     // Loader versions inherit from a base version and have no jar of their own.
@@ -938,10 +935,9 @@ async fn is_version_installed(
     let (jar_path, asset_index_id) = if let Ok(raw) = fs::read_to_string(&json_path) {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             let inherits = v.get("inheritsFrom").and_then(|s| s.as_str());
-            let jar = if inherits.is_some() {
+            let jar = if let Some(base) = inherits {
                 // base jar
-                let base = inherits.unwrap();
-                versions_dir(&game_dir)
+                versions_dir(game_dir)
                     .join(base)
                     .join(format!("{}.jar", base))
             } else {
@@ -955,7 +951,7 @@ async fn is_version_installed(
                 .or_else(|| {
                     if let Some(base) = inherits {
                         fs::read_to_string(
-                            versions_dir(&game_dir)
+                            versions_dir(game_dir)
                                 .join(base)
                                 .join(format!("{}.json", base)),
                         )
@@ -980,17 +976,30 @@ async fn is_version_installed(
     };
 
     if !jar_path.exists() {
-        return Ok(false);
+        return false;
     }
     if let Some(index_id) = asset_index_id {
-        let idx = assets_dir(&game_dir)
+        let idx = assets_dir(game_dir)
             .join("indexes")
             .join(format!("{}.json", index_id));
         if !idx.exists() {
-            return Ok(false);
+            return false;
         }
     }
-    Ok(true)
+    true
+}
+
+// True only when the client jar, version json and asset index all exist locally.
+#[tauri::command(rename_all = "snake_case")]
+async fn is_version_installed(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+) -> Result<bool, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    Ok(is_version_fully_installed(
+        Path::new(&game_dir),
+        &version_id,
+    ))
 }
 
 #[tauri::command(rename_all = "snake_case")]
