@@ -15,7 +15,7 @@
 ## What it does
 
 - **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
-- **Customizable.** Accent color, six official Minecraft Play-page backgrounds, reduced motion, news cards, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
+- **Customizable.** Accent color, sixteen official Minecraft Play-page backgrounds, reduced motion, news cards, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
 - **Offline accounts.** Create, switch, and delete local profiles without Microsoft or Mojang sign-in. Names are validated as 3 to 16 letters, numbers, or underscores.
 - **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, ETA, pause, resume, and stop while you keep using the launcher.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, and verifies what it writes.
@@ -23,6 +23,18 @@
 - **Housekeeping.** Change the game folder with a native folder picker, open the game or version folder, uninstall versions, and open the logs folder directly from the launcher.
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
+
+## What changed in 1.0.6
+
+- **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page cross-fades between backgrounds and shows last-played time and total playtime for the selected version.
+- **Faster, resumable downloads.** Interrupted downloads now keep their `.part` file and continue with an HTTP Range request instead of restarting the file from zero. Stop still leaves completed files reusable.
+- **Security fix for Log4Shell (CVE-2021-44228).** Every launch adds `-Dlog4j2.formatMsgNoLookups=true`, `-Dlog4j2.disable.jndi=true`, and `-Djava.rmi.server.useCodebaseOnly=true`. This protects Minecraft 1.7–1.18.1 and is harmless on modern versions.
+- **Smarter console.** Filter by All / Game / Launcher / Errors, follow the tail automatically, jump back to the latest line, toggle wrapping, see the line count, and save the console to `logs/` with one click.
+- **Better installations.** Search installed versions, sort by recently played or name, rescan the folder, and see last-played and total playtime per installation. The version picker also has search and play history.
+- **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+Enter, Ctrl+`, Ctrl+, and Ctrl+1–5).
+- **RAM slider tied to the machine.** The maximum is installed memory minus 1 GB (capped at 32 GB), with dynamic presets and the total shown in Settings.
+- **Performance and polish.** Long lists use `content-visibility`, wallpapers load lazily and the selected one is preloaded, page/card/button animations and a toast stack were added (all disabled by Reduce motion), and an error boundary replaces raw stack traces with a recovery screen.
+- **Release engineering.** macOS now builds on `macos-14`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
 
 ## What changed in 1.0.5
 
@@ -117,7 +129,7 @@ cargo test
 ## Configuration
 
 - **Game directory.** Change it in Settings. The default is the standard `.minecraft` folder for your platform. Set `MC_LAUNCHER_DIR` to override it before launch.
-- **Memory.** Choose 1 to 16 GB in Settings. 2 GB is enough for vanilla.
+- **Memory.** Choose 1 GB up to installed memory minus 1 GB (maximum 32 GB) in Settings. 2 GB is enough for vanilla.
 - **Versions.** The selector offers the current release (`26.3`) and snapshot (`26.4-pre-2`), plus versions already installed locally. Other version IDs can be entered under **Installations → New installation**; the ID is resolved against Mojang's manifest only when you confirm the install.
 
 ## Project layout
@@ -167,7 +179,10 @@ scripts/curl-install.js   Minimal npm replacement for sandboxed builds
 | `list_profiles` / `save_profiles` | Read/write offline profiles. | No |
 | `create_offline_profile` / `login_offline` | Create a local profile with a UUID. | No |
 | `launch_game` | Build arguments, extract natives, and spawn Java. | No |
-| `check_java_installed` | Report the detected and required Java major versions. | No |
+| `check_java_installed` | Report the detected and required Java major versions and the binary path. | No |
+| `system_memory` | Report installed physical memory for the RAM slider. | No |
+| `open_game_subdir` | Create and open worlds, screenshots, resource packs, shader packs, mods, or logs. | No |
+| `save_console_log` | Write the in-app console to a timestamped file in `logs/`. | No |
 | `fetch_versions` | Fetch Mojang's version manifest. | Yes, explicit |
 | `install_version` | Download, verify, and install a version. | Yes, explicit |
 | `restart_app` | Restart after applying an update. | No |
@@ -183,7 +198,7 @@ scripts/curl-install.js   Minimal npm replacement for sandboxed builds
 - macOS: universal `.app` and `.dmg` (Apple Silicon and Intel)
 - Updater artifacts (`.sig`) and `latest.json`
 
-The workflow creates a **draft** GitHub Release with tag `flintlauncher-v<version>`. A draft does not serve `releases/latest/download/latest.json`, so publish the draft before expecting the in-app updater to find it.
+The workflow creates a **draft** GitHub Release with tag `flintlauncher-v<version>`. A verification job then checks that every installer type (`.msi`, `.exe`, `.deb`, `.AppImage`, `.dmg`, `.app.tar.gz`, `.sig`) and a matching `latest.json` with Windows, macOS, and Linux entries were uploaded. A draft does not serve `releases/latest/download/latest.json`, so publish the draft before expecting the in-app updater to find it.
 
 Updater signing uses the `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets. The matching public key is in `src-tauri/tauri.conf.json`.
 

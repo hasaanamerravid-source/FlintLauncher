@@ -1,6 +1,6 @@
 [package]
 name = "flintlauncher"
-version = "1.0.5"
+version = "1.0.6"
 description = "An offline-first Minecraft: Java Edition launcher."
 authors = ["FlintLauncher contributors"]
 edition = "2024"

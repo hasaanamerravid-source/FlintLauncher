@@ -1,6 +1,8 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
   checkingInstall,
+  formatLastPlayed,
+  playStatsFor,
   selectedVersion,
   selectVersion,
   setCurrentTab,
@@ -12,7 +14,19 @@ import { ArrowRight, Check, ChevronDown, ChevronUp } from "./Icons";
 
 function VersionDropdown() {
   const [open, setOpen] = createSignal(false);
+  const [search, setSearch] = createSignal("");
   let root: HTMLDivElement | undefined;
+
+  const filteredOptions = createMemo(() => {
+    const query = search().toLowerCase().trim();
+    const options = versionOptions();
+    if (!query) return options;
+    return options.filter(
+      (option) =>
+        option.id.toLowerCase().includes(query) ||
+        option.label.toLowerCase().includes(query),
+    );
+  });
 
   onMount(() => {
     const onPointerDown = (event: MouseEvent) => {
@@ -40,7 +54,11 @@ function VersionDropdown() {
         type="button"
         class="version-select"
         classList={{ "version-select--open": open(), "version-select--checking": checkingInstall() }}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          const next = !open();
+          setOpen(next);
+          if (next) setSearch("");
+        }}
         aria-haspopup="listbox"
         aria-expanded={open()}
       >
@@ -59,8 +77,16 @@ function VersionDropdown() {
       <Show when={open()}>
         <div class="version-menu" role="listbox" aria-label="Minecraft versions">
           <div class="version-menu-head">SELECT A VERSION</div>
+          <input
+            class="text-input version-search"
+            type="search"
+            placeholder="Filter versions…"
+            value={search()}
+            onInput={(event) => setSearch(event.currentTarget.value)}
+            aria-label="Filter versions"
+          />
           <div class="version-menu-list">
-            <For each={versionOptions()}>
+            <For each={filteredOptions()}>
               {(option) => (
                 <button
                   type="button"
@@ -73,7 +99,17 @@ function VersionDropdown() {
                   <img class="version-option-icon" src={grassIcon} alt="" />
                   <span class="version-option-text">
                     <span class="version-option-label">{option.label}</span>
-                    <span class="version-option-id">{option.id}</span>
+                    <span class="version-option-id">
+                      {option.id}
+                      <Show when={playStatsFor(option.id)}>
+                        {(record) => (
+                          <span class="version-option-history">
+                            {" "}
+                            · played {formatLastPlayed(record().lastPlayed)}
+                          </span>
+                        )}
+                      </Show>
+                    </span>
                   </span>
                   <Show
                     when={option.installed}
@@ -86,6 +122,9 @@ function VersionDropdown() {
                 </button>
               )}
             </For>
+            <Show when={filteredOptions().length === 0}>
+              <div class="version-empty">No versions match “{search()}”.</div>
+            </Show>
           </div>
           <button
             type="button"

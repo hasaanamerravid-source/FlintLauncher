@@ -1,5 +1,7 @@
-import { createSignal, For, Show, createEffect } from "solid-js";
+import { createMemo, createSignal, For, Show, createEffect } from "solid-js";
 import {
+  formatLastPlayed,
+  formatPlaytime,
   gameDir,
   installedVersions,
   installationIcons,
@@ -9,6 +11,8 @@ import {
   launchVersion,
   openGameDir,
   openVersionDir,
+  playStatsFor,
+  refreshInstalledVersions,
   selectedVersion,
   setInstallationIcon,
   versionLabel,
@@ -47,6 +51,8 @@ function InstallationsTab() {
   const [allVersions, setAllVersions] = createSignal<McVersion[]>([]);
   const [loadingVersions, setLoadingVersions] = createSignal(false);
   const [search, setSearch] = createSignal("");
+  const [listSearch, setListSearch] = createSignal("");
+  const [sortMode, setSortMode] = createSignal<"recent" | "name">("recent");
   const [loader, setLoader] = createSignal("vanilla");
   const [baseVersion, setBaseVersion] = createSignal("26.3");
   const [loaderVersions, setLoaderVersions] = createSignal<string[]>([]);
@@ -106,6 +112,26 @@ function InstallationsTab() {
     return list.slice(0, 80);
   };
 
+  const visibleInstalled = createMemo(() => {
+    const query = listSearch().toLowerCase().trim();
+    let list = installedVersions();
+    if (query) {
+      list = list.filter(
+        (version) =>
+          version.id.toLowerCase().includes(query) ||
+          versionLabel(version.id).toLowerCase().includes(query),
+      );
+    }
+    if (sortMode() === "name") {
+      list = [...list].sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+    } else {
+      list = [...list].sort(
+        (a, b) => (playStatsFor(b.id)?.lastPlayed ?? 0) - (playStatsFor(a.id)?.lastPlayed ?? 0),
+      );
+    }
+    return list;
+  });
+
   function chooseVersion(versionId: string) {
     setPickerOpen(false);
     openInstallDialog(versionId);
@@ -152,13 +178,54 @@ function InstallationsTab() {
             </div>
           }
         >
+          <div class="installation-toolbar">
+            <input
+              class="text-input installation-search"
+              type="search"
+              placeholder="Search installations…"
+              value={listSearch()}
+              onInput={(event) => setListSearch(event.currentTarget.value)}
+              aria-label="Search installations"
+            />
+            <div class="installation-toolbar-actions">
+              <select
+                class="text-input installation-sort"
+                value={sortMode()}
+                onChange={(event) =>
+                  setSortMode(event.currentTarget.value === "name" ? "name" : "recent")
+                }
+                aria-label="Sort installations"
+              >
+                <option value="recent">Recently played</option>
+                <option value="name">Name</option>
+              </select>
+              <button
+                type="button"
+                class="icon-button"
+                title="Rescan the versions folder"
+                onClick={() => void refreshInstalledVersions()}
+              >
+                ↻
+              </button>
+            </div>
+          </div>
           <div class="installation-list-head">
             <span>INSTALLATION</span>
             <span class="installation-head-actions">ACTIONS</span>
           </div>
-          <For each={installedVersions()}>
-            {(version) => (
-              <div class="installation-row">
+          <Show
+            when={visibleInstalled().length > 0}
+            fallback={
+              <div class="empty-state empty-state--compact">
+                <p class="empty-state-text">No installations match “{listSearch()}”.</p>
+              </div>
+            }
+          >
+            <For each={visibleInstalled()}>
+              {(version) => {
+                const stats = () => playStatsFor(version.id);
+                return (
+                  <div class="installation-row">
                 <button
                   type="button"
                   class="installation-icon-button"
@@ -178,6 +245,15 @@ function InstallationsTab() {
                   <div class="installation-name">{versionLabel(version.id)}</div>
                   <div class="installation-meta">
                     Minecraft {version.id} · {typeName(version.type)}
+                    <Show when={stats()}>
+                      {(record) => (
+                        <span class="installation-history">
+                          {" "}
+                          · Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
+                          {formatPlaytime(record().seconds)} played
+                        </span>
+                      )}
+                    </Show>
                   </div>
                 </div>
                 <button
@@ -216,9 +292,11 @@ function InstallationsTab() {
                       ? "…"
                       : "PLAY"}
                 </button>
-              </div>
-            )}
-          </For>
+                  </div>
+                );
+              }}
+            </For>
+          </Show>
         </Show>
       </div>
 

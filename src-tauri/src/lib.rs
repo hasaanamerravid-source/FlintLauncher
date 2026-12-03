@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -519,8 +519,6 @@ async fn fetch_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Versio
         .get(VERSION_MANIFEST_URL)
         .send()
         .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
         .map_err(|e| e.to_string())?
         .error_for_status()
         .map_err(|e| e.to_string())?
@@ -1376,6 +1374,26 @@ async fn launch_game(
         }
     }
 
+    // Log4Shell hardening (CVE-2021-44228). Minecraft versions from 1.7 to
+    // 1.18.1 ship a vulnerable Log4j 2; these system properties disable JNDI
+    // lookups and remote codebase loading. Modern versions ignore them, so it
+    // is safe to apply to every launch.
+    for flag in [
+        "-Dlog4j2.formatMsgNoLookups=true",
+        "-Dlog4j2.disable.jndi=true",
+        "-Djava.rmi.server.useCodebaseOnly=true",
+    ] {
+        if !args.iter().any(|existing| existing == flag) {
+            args.push(flag.to_string());
+        }
+    }
+    emit_game_log(
+        &app,
+        &request.version_id,
+        "launcher",
+        "Log4Shell protection enabled: Log4j JNDI lookups are disabled.",
+    );
+
     // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
     // pacing. They only control the JVM, never gameplay or world data.
     if request.optimize_jvm.unwrap_or(false) && !args.iter().any(|a| a == "-XX:+UseG1GC") {
@@ -1773,6 +1791,60 @@ async fn open_version_dir(
     Ok(dir.to_string_lossy().to_string())
 }
 
+/// Folders the launcher is allowed to reveal. Keeping this a fixed list means
+/// the frontend can offer shortcuts without being able to open arbitrary paths.
+const OPENABLE_SUBDIRS: &[&str] = &[
+    "saves",
+    "screenshots",
+    "resourcepacks",
+    "shaderpacks",
+    "logs",
+    "mods",
+    "config",
+];
+
+/// Creates and opens a well-known folder inside the game directory.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_game_subdir(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    subdir: String,
+) -> Result<String, String> {
+    let name = subdir.trim().to_ascii_lowercase();
+    if !OPENABLE_SUBDIRS.contains(&name.as_str()) {
+        return Err("That folder is not available.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = game_dir.join(&name);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {}", e))?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Could not open the folder: {}", e))?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// Saves the in-app console to a timestamped file so users can share a crash
+/// without hunting through the logs folder.
+#[tauri::command(rename_all = "snake_case")]
+async fn save_console_log(
+    state: tauri::State<'_, Arc<AppState>>,
+    content: String,
+) -> Result<String, String> {
+    if content.len() > 4_000_000 {
+        return Err("The console log is too large to save.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let logs = game_dir.join("logs");
+    fs::create_dir_all(&logs).map_err(|e| format!("Could not create the logs folder: {}", e))?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let path = logs.join(format!("flint-console-{}.log", stamp));
+    fs::write(&path, content).map_err(|e| format!("Could not save the console log: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// Each version declares the Java runtime it needs. 26.3, for example, uses
 /// class file version 69 and requires Java 25; a successful `java -version`
 /// for Java 21 is not enough. Older manifests without a `javaVersion` block
@@ -1892,6 +1964,63 @@ pub struct JavaStatus {
     pub installed: bool,
     pub detected_major: Option<u32>,
     pub required_major: u32,
+    /// The binary the launcher will actually run, so Settings can show it.
+    pub binary: String,
+}
+
+/// Reads the machine's physical memory. Used to bound the RAM slider instead of
+/// offering an impossible allocation. Falls back to a conservative 8 GB.
+fn system_memory_mb() -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(text) = fs::read_to_string("/proc/meminfo") {
+            for line in text.lines() {
+                if let Some(rest) = line.strip_prefix("MemTotal:") {
+                    if let Some(kb) = rest
+                        .split_whitespace()
+                        .next()
+                        .and_then(|value| value.parse::<u64>().ok())
+                    {
+                        return (kb / 1024).max(1024);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
+            if let Ok(text) = String::from_utf8(output.stdout) {
+                if let Ok(bytes) = text.trim().parse::<u64>() {
+                    return (bytes / (1024 * 1024)).max(1024);
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-Command",
+            "(Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory",
+        ]);
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        if let Ok(output) = command.output() {
+            if let Ok(text) = String::from_utf8(output.stdout) {
+                if let Ok(bytes) = text.trim().parse::<u64>() {
+                    return (bytes / (1024 * 1024)).max(1024);
+                }
+            }
+        }
+    }
+    8192
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn system_memory() -> Result<u64, String> {
+    Ok(system_memory_mb())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1911,6 +2040,7 @@ async fn check_java_installed(
         installed: detected.is_some_and(|major| major >= required),
         detected_major: detected,
         required_major: required,
+        binary: java_binary().to_string_lossy().to_string(),
     })
 }
 
@@ -2449,7 +2579,15 @@ async fn download_file(
         {
             Ok(bytes) => return Ok(bytes),
             Err(error) => {
-                let _ = fs::remove_file(&temp_path);
+                // Keep a valid partial file so Stop/Resume and transient
+                // network failures can continue with an HTTP Range request.
+                // Only discard it when it is provably wrong.
+                let corrupt = error.contains("integrity check")
+                    || error.contains("wrong size")
+                    || error.contains("larger than expected");
+                if corrupt {
+                    let _ = fs::remove_file(&temp_path);
+                }
                 if error == DOWNLOAD_CANCELLED {
                     return Err(error);
                 }
@@ -2473,19 +2611,86 @@ async fn download_file_once(
     if let Some(control) = control {
         control.gate().await?;
     }
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed for {}: {}", url, e))?
-        .error_for_status()
-        .map_err(|e| format!("Download failed for {}: {}", url, e))?;
-
-    let mut output = fs::File::create(temp_path).map_err(|e| e.to_string())?;
     use sha1::{Digest, Sha1};
+
+    // Resume a previous `.part` when the server supports Range. The hash is
+    // rebuilt from the bytes already on disk so integrity checks still cover
+    // the whole file.
+    let mut resume_from = fs::metadata(temp_path)
+        .ok()
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if expected_size.is_some_and(|size| resume_from > size) {
+        let _ = fs::remove_file(temp_path);
+        resume_from = 0;
+    }
 
     let mut hasher = Sha1::new();
     let mut downloaded: u64 = 0;
+    if resume_from > 0 {
+        let mut existing = fs::File::open(temp_path).map_err(|e| e.to_string())?;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = existing.read(&mut buffer).map_err(|e| e.to_string())?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            downloaded += read as u64;
+        }
+        if downloaded != resume_from {
+            let _ = fs::remove_file(temp_path);
+            hasher = Sha1::new();
+            downloaded = 0;
+            resume_from = 0;
+        }
+    }
+
+    let complete_partial = resume_from > 0 && expected_size.is_some_and(|size| resume_from == size);
+    let mut response = if complete_partial {
+        None
+    } else {
+        let mut request = client.get(url);
+        if resume_from > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={}-", resume_from));
+        }
+        Some(
+            request
+                .send()
+                .await
+                .map_err(|e| format!("Download failed for {}: {}", url, e))?
+                .error_for_status()
+                .map_err(|e| format!("Download failed for {}: {}", url, e))?,
+        )
+    };
+
+    let mut output = if complete_partial {
+        None
+    } else {
+        let resumed = response
+            .as_ref()
+            .is_some_and(|response| response.status() == reqwest::StatusCode::PARTIAL_CONTENT);
+        if resume_from > 0 && resumed {
+            if let Some(progress) = progress {
+                if let Some(shared) = &progress.shared {
+                    shared.fetch_add(resume_from, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            Some(
+                fs::OpenOptions::new()
+                    .append(true)
+                    .open(temp_path)
+                    .map_err(|e| e.to_string())?,
+            )
+        } else {
+            // A fresh download, or the server ignored the Range header.
+            hasher = Sha1::new();
+            downloaded = 0;
+            Some(fs::File::create(temp_path).map_err(|e| e.to_string())?)
+        }
+    };
+
     let mut last_emit = std::time::Instant::now();
 
     loop {
@@ -2495,16 +2700,23 @@ async fn download_file_once(
         // A connection that stops sending data must not hang the installer
         // forever. Abort after a minute without a chunk and let the retry
         // wrapper try again.
-        let chunk = tokio::time::timeout(std::time::Duration::from_secs(60), response.chunk())
-            .await
-            .map_err(|_| format!("Download stalled for {}: no data for 60 seconds.", url))?
-            .map_err(|e| format!("Download failed for {}: {}", url, e))?;
+        let chunk = match response.as_mut() {
+            Some(response) => {
+                tokio::time::timeout(std::time::Duration::from_secs(60), response.chunk())
+                    .await
+                    .map_err(|_| format!("Download stalled for {}: no data for 60 seconds.", url))?
+                    .map_err(|e| format!("Download failed for {}: {}", url, e))?
+            }
+            None => None,
+        };
         let Some(chunk) = chunk else {
             break;
         };
-        output
-            .write_all(&chunk)
-            .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
+        if let Some(output) = output.as_mut() {
+            output
+                .write_all(&chunk)
+                .map_err(|e| format!("Could not write {}: {}", temp_path.display(), e))?;
+        }
         hasher.update(&chunk);
         downloaded += chunk.len() as u64;
         if expected_size.is_some_and(|size| downloaded > size) {
@@ -2533,7 +2745,9 @@ async fn download_file_once(
             }
         }
     }
-    output.flush().map_err(|e| e.to_string())?;
+    if let Some(output) = output.as_mut() {
+        output.flush().map_err(|e| e.to_string())?;
+    }
     drop(output);
 
     if let Some(size) = expected_size {
@@ -3266,7 +3480,7 @@ async fn search_mods(
         .get(url)
         .header(
             "User-Agent",
-            "FlintLauncher/1.0.5 (github.com/hasaanamerravid-source/FlintLauncher)",
+            "FlintLauncher/1.0.6 (github.com/hasaanamerravid-source/FlintLauncher)",
         )
         .send()
         .await
@@ -3349,7 +3563,7 @@ async fn modrinth_versions_for(
     }
     let text = client
         .get(url)
-        .header("User-Agent", "FlintLauncher/1.0.5")
+        .header("User-Agent", "FlintLauncher/1.0.6")
         .send()
         .await
         .map_err(|e| format!("Could not reach Modrinth: {}", e))?
@@ -3657,7 +3871,7 @@ async fn install_mod(
             let url = format!("https://api.modrinth.com/v2/version/{}", id);
             let text = http
                 .get(url)
-                .header("User-Agent", "FlintLauncher/1.0.5")
+                .header("User-Agent", "FlintLauncher/1.0.6")
                 .send()
                 .await
                 .map_err(|e| e.to_string())?
@@ -3766,6 +3980,9 @@ pub fn run() {
             open_logs_dir,
             open_game_dir,
             open_version_dir,
+            open_game_subdir,
+            save_console_log,
+            system_memory,
             search_mods,
             install_mod,
             list_mods_dir,

@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import {
   dismissInstallBar,
+  installBarCollapsed,
   installBarDismissed,
   installDone,
   installEta,
@@ -13,12 +14,14 @@ import {
   installVersionId,
   launchVersion,
   openLogsDir,
+  openVersionDir,
   pauseInstall,
   resumeInstall,
   retryInstall,
   stopInstall,
+  toggleInstallBarCollapsed,
 } from "../store";
-import { Check, Close, Download, Info, Pause, Stop } from "./Icons";
+import { Check, ChevronDown, ChevronUp, Close, Download, Folder, Info, Pause, Stop } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
 
 function formatBytes(bytes: number): string {
@@ -57,6 +60,33 @@ function DownloadBar() {
 
   return (
     <Show when={visible()}>
+      <Show
+        when={!installBarCollapsed()}
+        fallback={
+          <div
+            class="download-pill"
+            classList={{
+              "download-pill--done": installDone() && !installRunning(),
+              "download-pill--error": Boolean(installError()) && !installRunning(),
+              "download-pill--paused": installPaused(),
+            }}
+          >
+            <img src={grassIcon} alt="" />
+            <span class="download-pill-label">{installLabel()}</span>
+            <span class="download-pill-percent">
+              {installRunning() ? `${Math.round(percent())}%` : installDone() ? "READY" : "ERROR"}
+            </span>
+            <button
+              type="button"
+              class="download-pill-expand"
+              title="Show download details"
+              onClick={toggleInstallBarCollapsed}
+            >
+              <ChevronUp size={15} />
+            </button>
+          </div>
+        }
+      >
       <div
         class="download-bar"
         classList={{
@@ -140,8 +170,26 @@ function DownloadBar() {
               <Stop size={13} />
               Stop
             </button>
+            <button
+              type="button"
+              class="download-bar-close"
+              title="Hide the download bar"
+              onClick={toggleInstallBarCollapsed}
+              aria-label="Hide the download bar"
+            >
+              <ChevronDown size={15} />
+            </button>
           </Show>
           <Show when={installDone() && !installRunning()}>
+            <button
+              type="button"
+              class="btn btn--small btn--ghost"
+              onClick={() => void openVersionDir(installVersionId())}
+              title="Open this version's folder"
+            >
+              <Folder size={13} />
+              Files
+            </button>
             <button
               type="button"
               class="btn btn--small btn--play"
@@ -176,6 +224,7 @@ function DownloadBar() {
           </Show>
         </div>
       </div>
+      </Show>
     </Show>
   );
 }

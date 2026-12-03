@@ -19,8 +19,18 @@ import caveWallpaper from "./assets/images/wallpaper-cave.jpg";
 import oceanWallpaper from "./assets/images/wallpaper-ocean.jpg";
 import mineshaftWallpaper from "./assets/images/wallpaper-mineshaft.jpg";
 import mangroveWallpaper from "./assets/images/wallpaper-mangrove.jpg";
+import sunsetWallpaper from "./assets/images/wallpaper-sunset.jpg";
+import spireWallpaper from "./assets/images/wallpaper-spire.jpg";
+import geyserWallpaper from "./assets/images/wallpaper-geyser.jpg";
+import ghastsWallpaper from "./assets/images/wallpaper-ghasts.jpg";
+import jungleWallpaper from "./assets/images/wallpaper-jungle.jpg";
+import lavaWallpaper from "./assets/images/wallpaper-lava.jpg";
+import savannaWallpaper from "./assets/images/wallpaper-savanna.jpg";
+import anniversaryWallpaper from "./assets/images/wallpaper-anniversary.jpg";
+import bundleWallpaper from "./assets/images/wallpaper-bundle.jpg";
+import dungeonsWallpaper from "./assets/images/wallpaper-dungeons.jpg";
 
-export const APP_VERSION = "1.0.5";
+export const APP_VERSION = "1.0.6";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -108,6 +118,16 @@ export const WALLPAPERS: Wallpaper[] = [
   { id: "ocean", name: "Warm Ocean", src: oceanWallpaper },
   { id: "mineshaft", name: "Mineshaft", src: mineshaftWallpaper },
   { id: "mangrove", name: "Mangrove Swamp", src: mangroveWallpaper },
+  { id: "sunset", name: "Ari's Ride", src: sunsetWallpaper },
+  { id: "spire", name: "Copper Spire", src: spireWallpaper },
+  { id: "geyser", name: "Camp by the Geyser", src: geyserWallpaper },
+  { id: "ghasts", name: "Happy Ghasts", src: ghastsWallpaper },
+  { id: "jungle", name: "Jungle Camp", src: jungleWallpaper },
+  { id: "lava", name: "Lava Chicken", src: lavaWallpaper },
+  { id: "savanna", name: "Balloon Savanna", src: savannaWallpaper },
+  { id: "anniversary", name: "15th Anniversary", src: anniversaryWallpaper },
+  { id: "bundle", name: "Java & Bedrock", src: bundleWallpaper },
+  { id: "dungeons", name: "Dungeons", src: dungeonsWallpaper },
 ];
 
 function loadSettings(): FlintSettings {
@@ -211,9 +231,18 @@ export function updateResolution(width: number, height: number) {
   persistSettings();
 }
 
+export function preloadWallpaper(id: string) {
+  const item = WALLPAPERS.find((candidate) => candidate.id === id);
+  if (!item) return;
+  const image = new Image();
+  image.decoding = "async";
+  image.src = item.src;
+}
+
 export function updateWallpaper(id: string) {
   setWallpaperSignal(id);
   persistSettings();
+  preloadWallpaper(id);
 }
 
 export function wallpaperSrc(): string {
@@ -224,16 +253,17 @@ export interface JavaStatus {
   installed: boolean;
   detected_major: number | null;
   required_major: number;
+  binary?: string;
 }
 
 export const [javaStatus, setJavaStatus] = createSignal<JavaStatus | null>(null);
 export const [offlineMode, setOfflineMode] = createSignal(false);
-export const [toast, setToast] = createSignal<ToastMessage | null>(null);
+export const [toasts, setToasts] = createSignal<ToastMessage[]>([]);
 
 function loadMemory(): number {
   try {
     const raw = Number(globalThis.localStorage?.getItem("flint.memory"));
-    if (Number.isFinite(raw) && raw >= 1024 && raw <= 16384) return raw;
+    if (Number.isFinite(raw) && raw >= 1024 && raw <= 32768) return raw;
   } catch {
     /* localStorage can be unavailable */
   }
@@ -241,9 +271,18 @@ function loadMemory(): number {
 }
 
 export const [memoryMb, setMemoryMbSignal] = createSignal(loadMemory());
+export const [systemMemoryMb, setSystemMemoryMb] = createSignal(0);
+
+// Keep at least 1 GB for the OS, never offer more than 32 GB, and stay on the
+// same 512 MB grid as the slider.
+export function memoryMaxMb(): number {
+  const total = systemMemoryMb();
+  if (total <= 0) return 16384;
+  return Math.max(2048, Math.min(32768, Math.floor((total - 1024) / 512) * 512));
+}
 
 export function setMemoryMb(value: number) {
-  const clamped = Math.min(16384, Math.max(1024, Math.round(value / 512) * 512));
+  const clamped = Math.min(memoryMaxMb(), Math.max(1024, Math.round(value / 512) * 512));
   setMemoryMbSignal(clamped);
   try {
     globalThis.localStorage?.setItem("flint.memory", String(clamped));
@@ -252,22 +291,143 @@ export function setMemoryMb(value: number) {
   }
 }
 
+export async function fetchSystemMemory() {
+  try {
+    const total = await invoke<number>("system_memory");
+    if (Number.isFinite(total) && total >= 1024) {
+      setSystemMemoryMb(total);
+      if (memoryMb() > memoryMaxMb()) setMemoryMb(memoryMaxMb());
+    }
+  } catch {
+    /* keep the conservative default */
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Toast + errors
 // ---------------------------------------------------------------------------
 
 let toastSeq = 0;
+const recentToasts = new Map<string, number>();
 
 export function showToast(message: string, kind: ToastKind = "info") {
+  const now = Date.now();
+  const last = recentToasts.get(message);
+  // Duplicate toasts (for example the same retry error) are noise.
+  if (last !== undefined && now - last < 1800) return;
+  recentToasts.set(message, now);
+
   const id = ++toastSeq;
-  setToast({ id, message, kind });
-  globalThis.setTimeout(() => {
-    if (toast()?.id === id) setToast(null);
-  }, 4200);
+  setToasts((previous) => [...previous.slice(-2), { id, message, kind }]);
+  globalThis.setTimeout(
+    () => {
+      setToasts((previous) => previous.filter((item) => item.id !== id));
+      if (recentToasts.get(message) === now) recentToasts.delete(message);
+    },
+    kind === "error" ? 6500 : 4200,
+  );
+}
+
+export function dismissToast(id: number) {
+  setToasts((previous) => previous.filter((item) => item.id !== id));
 }
 
 export function clearError() {
   setError(null);
+}
+
+// ---------------------------------------------------------------------------
+// Play history (local only)
+// ---------------------------------------------------------------------------
+
+export interface PlayRecord {
+  lastPlayed: number;
+  seconds: number;
+}
+
+const PLAY_STATS_KEY = "flintlauncher.playStats";
+
+function loadPlayStats(): Record<string, PlayRecord> {
+  try {
+    const raw = globalThis.localStorage?.getItem(PLAY_STATS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, PlayRecord>;
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch {
+    /* ignore malformed or unavailable storage */
+  }
+  return {};
+}
+
+export const [playStats, setPlayStats] = createSignal<Record<string, PlayRecord>>(loadPlayStats());
+
+function persistPlayStats(next: Record<string, PlayRecord>) {
+  setPlayStats(next);
+  try {
+    globalThis.localStorage?.setItem(PLAY_STATS_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+let sessionStartedAt: number | null = null;
+let sessionVersionId: string | null = null;
+
+export function recordGameStarted(versionId: string) {
+  sessionStartedAt = Date.now();
+  sessionVersionId = versionId;
+  const previous = playStats()[versionId];
+  persistPlayStats({
+    ...playStats(),
+    [versionId]: {
+      lastPlayed: sessionStartedAt,
+      seconds: previous?.seconds ?? 0,
+    },
+  });
+}
+
+export function recordGameExited(versionId: string, code: number | null): number {
+  const started = sessionVersionId === versionId ? sessionStartedAt : null;
+  const elapsed = started ? Math.max(0, Math.round((Date.now() - started) / 1000)) : 0;
+  sessionStartedAt = null;
+  sessionVersionId = null;
+  if (elapsed > 0) {
+    const previous = playStats()[versionId];
+    persistPlayStats({
+      ...playStats(),
+      [versionId]: {
+        lastPlayed: previous?.lastPlayed ?? Date.now(),
+        seconds: (previous?.seconds ?? 0) + elapsed,
+      },
+    });
+  }
+  if (code !== null && code !== 0) {
+    showToast(`Minecraft exited with code ${code}. Check the console for details.`, "error");
+  }
+  return elapsed;
+}
+
+export function playStatsFor(versionId: string): PlayRecord | undefined {
+  return playStats()[versionId];
+}
+
+export function formatPlaytime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 60) return "less than a minute";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest > 0 ? `${hours}h ${rest}m` : `${hours}h`;
+}
+
+export function formatLastPlayed(timestamp: number): string {
+  if (!timestamp) return "never";
+  const days = Math.floor((Date.now() - timestamp) / 86_400_000);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 30) return `${days} days ago`;
+  return new Date(timestamp).toLocaleDateString();
 }
 
 // ---------------------------------------------------------------------------
@@ -296,6 +456,7 @@ export const [installProgress, setInstallProgress] = createSignal<InstallProgres
 export const [installSpeed, setInstallSpeed] = createSignal(0);
 export const [installEta, setInstallEta] = createSignal<number | null>(null);
 export const [installBarDismissed, setInstallBarDismissed] = createSignal(false);
+export const [installBarCollapsed, setInstallBarCollapsed] = createSignal(false);
 export const [installLabel, setInstallLabel] = createSignal("");
 export const [installPaused, setInstallPaused] = createSignal(false);
 
@@ -321,12 +482,17 @@ function watchProgress() {
 
 export function dismissInstallBar() {
   if (installRunning()) {
-    showToast("The download keeps going in the background. Use Stop to cancel it.", "info");
+    setInstallBarCollapsed(true);
     return;
   }
   setInstallBarDismissed(true);
+  setInstallBarCollapsed(false);
   setInstallDone(false);
   setInstallError(null);
+}
+
+export function toggleInstallBarCollapsed() {
+  setInstallBarCollapsed((value) => !value);
 }
 
 export async function pauseInstall() {
@@ -447,6 +613,7 @@ export async function startInstall() {
   setInstallDone(false);
   setInstallError(null);
   setInstallBarDismissed(false);
+  setInstallBarCollapsed(false);
   setInstallPaused(false);
   setInstallLabel(`Minecraft ${versionId}`);
   setInstallSpeed(0);
@@ -826,7 +993,13 @@ export async function launchVersion(versionId: string) {
 
 export async function refreshGameStatus() {
   try {
-    setGameRunning(await invoke<GameStatus | null>("game_status"));
+    const status = await invoke<GameStatus | null>("game_status");
+    setGameRunning(status);
+    if (status && sessionStartedAt === null) {
+      // The launcher was restarted while the game was already running.
+      sessionStartedAt = Date.now();
+      sessionVersionId = status.version_id;
+    }
   } catch {
     setGameRunning(null);
   }
@@ -845,6 +1018,7 @@ export async function initGameEvents(): Promise<() => void> {
     await listen<GameStatus>("game-started", (event) => {
       setGameRunning(event.payload);
       setLaunching(false);
+      recordGameStarted(event.payload.version_id);
       setLaunchProgress({ stage: "started", message: "Minecraft is starting…", percent: 100 });
       globalThis.setTimeout(() => {
         if (gameRunning()) setLaunchProgress({ stage: "", message: "", percent: 0 });
@@ -852,11 +1026,18 @@ export async function initGameEvents(): Promise<() => void> {
     }),
   );
   unlisteners.push(
-    await listen<{ version_id: string; code: number | null }>("game-exited", () => {
+    await listen<{ version_id: string; code: number | null }>("game-exited", (event) => {
+      const { version_id, code } = event.payload;
       setGameRunning(null);
       setLaunching(false);
       setLaunchProgress({ stage: "", message: "", percent: 0 });
-      showToast("Minecraft closed.", "info");
+      const played = recordGameExited(version_id, code);
+      if (code === 0 || code === null) {
+        showToast(
+          played > 0 ? `Minecraft closed after ${formatPlaytime(played)}.` : "Minecraft closed.",
+          "info",
+        );
+      }
     }),
   );
   unlisteners.push(
@@ -903,6 +1084,25 @@ export async function openLogsDir() {
     await invoke("open_logs_dir");
   } catch (e) {
     setError(String(e));
+  }
+}
+
+export async function openGameSubdir(subdir: string) {
+  try {
+    await invoke("open_game_subdir", { subdir });
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function saveConsoleLog(content: string): Promise<string | null> {
+  try {
+    const path = await invoke<string>("save_console_log", { content });
+    showToast("Console saved to logs.", "success");
+    return path;
+  } catch (e) {
+    setError(String(e));
+    return null;
   }
 }
 
@@ -996,6 +1196,7 @@ export async function installLoader(
   setInstallProgress(emptyProgress());
   setInstallRunning(true);
   setInstallBarDismissed(false);
+  setInstallBarCollapsed(false);
   setInstallLabel(`${loader} ${loaderVersion} for ${baseVersion}`);
   setInstallSpeed(0);
   setInstallEta(null);

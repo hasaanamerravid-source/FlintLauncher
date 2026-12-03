@@ -2,12 +2,16 @@ import { createSignal, For, Show } from "solid-js";
 import {
   checkingInstall,
   consoleOpen,
+  formatLastPlayed,
+  formatPlaytime,
   gameRunning,
   launchProgress,
   launching,
   openExternal,
   openGameDir,
+  openGameSubdir,
   playSelected,
+  playStatsFor,
   selectedInstalled,
   selectedVersion,
   setConsoleOpen,
@@ -28,13 +32,28 @@ function PlayTab() {
   return (
     <section class="play-page">
       <div class="hero-art">
-        <img class="hero-bg" src={wallpaperSrc()} alt="" />
+        <Show when={wallpaperSrc()} keyed>
+          {(src) => <img class="hero-bg hero-bg--fade" src={src} alt="" decoding="async" />}
+        </Show>
         <div class="hero-shade" />
         <img class="hero-logo" src={javaEditionLogo} alt="Minecraft: Java Edition" />
 
         <div class="hero-toolbar">
           <div class="hero-left">
             <VersionDropdown />
+            <div class="hero-history">
+              <Show
+                when={playStatsFor(selectedVersion())}
+                fallback={<span>Not played yet</span>}
+              >
+                {(record) => (
+                  <span>
+                    Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
+                    {formatPlaytime(record().seconds)} played
+                  </span>
+                )}
+              </Show>
+            </div>
           </div>
 
           <div class="hero-center">
@@ -46,6 +65,7 @@ function PlayTab() {
               progress={launchProgress().percent}
               onClick={playSelected}
             />
+            <span class="hero-hint">Ctrl + Enter to launch</span>
           </div>
 
           <div class="hero-right">
@@ -69,6 +89,14 @@ function PlayTab() {
                 onClick={() => setConsoleOpen(!consoleOpen())}
               >
                 <Terminal size={17} />
+              </button>
+              <button
+                type="button"
+                class="hero-icon-button"
+                title="Open screenshots"
+                onClick={() => void openGameSubdir("screenshots")}
+              >
+                <Folder size={17} />
               </button>
               <button
                 type="button"

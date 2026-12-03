@@ -1,17 +1,26 @@
-import { Match, onCleanup, onMount, Show, Switch, createEffect } from "solid-js";
+import { ErrorBoundary, Match, onCleanup, onMount, Show, Switch, createEffect } from "solid-js";
 import {
   accentColor,
   checkJava,
   clearError,
+  consoleOpen,
   currentTab,
   error,
   fetchGameDir,
+  fetchSystemMemory,
   initGameEvents,
+  launching,
+  playSelected,
+  preloadWallpaper,
   reduceMotion,
   refreshGameStatus,
   refreshInstalledVersions,
   reloadProfiles,
+  setConsoleOpen,
+  setCurrentTab,
+  wallpaper,
 } from "./store";
+import type { Tab } from "./types";
 import Sidebar from "./components/Sidebar";
 import JavaTabs from "./components/JavaTabs";
 import PlayTab from "./components/PlayTab";
@@ -28,6 +37,18 @@ import Toast from "./components/Toast";
 import { Close, Info } from "./components/Icons";
 import "./App.css";
 
+const TAB_ORDER: Tab[] = ["play", "installations", "realms", "skins", "patch-notes"];
+
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT"
+  );
+}
+
 function App() {
   createEffect(() => {
     document.documentElement.style.setProperty("--accent", accentColor());
@@ -40,13 +61,54 @@ function App() {
     void reloadProfiles();
     void fetchGameDir();
     void checkJava();
+    void fetchSystemMemory();
     void refreshGameStatus();
     void refreshInstalledVersions();
+    preloadWallpaper(wallpaper());
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const modifier = event.ctrlKey || event.metaKey;
+      if (event.key === "Escape") {
+        if (consoleOpen()) {
+          setConsoleOpen(false);
+          event.preventDefault();
+        }
+        return;
+      }
+      if (!modifier) return;
+      if (event.key === "Enter") {
+        if (isTyping(event.target)) return;
+        event.preventDefault();
+        if (!launching()) void playSelected();
+        return;
+      }
+      if (event.key === "`") {
+        event.preventDefault();
+        setConsoleOpen(!consoleOpen());
+        return;
+      }
+      if (event.key === ",") {
+        event.preventDefault();
+        setCurrentTab("settings");
+        return;
+      }
+      const index = Number(event.key);
+      if (index >= 1 && index <= TAB_ORDER.length) {
+        if (isTyping(event.target)) return;
+        event.preventDefault();
+        setCurrentTab(TAB_ORDER[index - 1]);
+      }
+    };
+    globalThis.addEventListener("keydown", onKeyDown);
+
     let dispose: (() => void) | undefined;
     void initGameEvents().then((unlisten) => {
       dispose = unlisten;
     });
-    onCleanup(() => dispose?.());
+    onCleanup(() => {
+      globalThis.removeEventListener("keydown", onKeyDown);
+      dispose?.();
+    });
   });
 
   return (
@@ -59,30 +121,58 @@ function App() {
           <div
             class="app-content"
             classList={{ "app-content--play": currentTab() === "play" }}
+            data-tab={currentTab()}
           >
-            <Switch>
-              <Match when={currentTab() === "play"}>
-                <PlayTab />
-              </Match>
-              <Match when={currentTab() === "installations"}>
-                <InstallationsTab />
-              </Match>
-              <Match when={currentTab() === "realms"}>
-                <RealmsTab />
-              </Match>
-              <Match when={currentTab() === "skins"}>
-                <SkinsTab />
-              </Match>
-              <Match when={currentTab() === "patch-notes"}>
-                <PatchNotesTab />
-              </Match>
-              <Match when={currentTab() === "settings"}>
-                <SettingsTab />
-              </Match>
-              <Match when={currentTab() === "whats-new"}>
-                <WhatsNewTab />
-              </Match>
-            </Switch>
+            <ErrorBoundary
+              fallback={(cause, reset) => (
+                <div class="crash-screen" role="alert">
+                  <div class="crash-card">
+                    <div class="page-eyebrow">SOMETHING WENT WRONG</div>
+                    <h1 class="page-title">The launcher hit an unexpected error</h1>
+                    <p class="page-subtitle">
+                      Your worlds and downloads are safe. Try again, or reload the launcher.
+                    </p>
+                    <pre class="crash-details">{String(cause)}</pre>
+                    <div class="settings-inline">
+                      <button type="button" class="btn btn--primary" onClick={reset}>
+                        Try again
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--ghost"
+                        onClick={() => globalThis.location.reload()}
+                      >
+                        Reload launcher
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            >
+              <Switch>
+                <Match when={currentTab() === "play"}>
+                  <PlayTab />
+                </Match>
+                <Match when={currentTab() === "installations"}>
+                  <InstallationsTab />
+                </Match>
+                <Match when={currentTab() === "realms"}>
+                  <RealmsTab />
+                </Match>
+                <Match when={currentTab() === "skins"}>
+                  <SkinsTab />
+                </Match>
+                <Match when={currentTab() === "patch-notes"}>
+                  <PatchNotesTab />
+                </Match>
+                <Match when={currentTab() === "settings"}>
+                  <SettingsTab />
+                </Match>
+                <Match when={currentTab() === "whats-new"}>
+                  <WhatsNewTab />
+                </Match>
+              </Switch>
+            </ErrorBoundary>
           </div>
         </main>
       </div>

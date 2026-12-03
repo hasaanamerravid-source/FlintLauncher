@@ -50,10 +50,11 @@ jobs:
             platform: linux-x64
             targets: x86_64-unknown-linux-gnu
             args: "--bundles deb,appimage,rpm"
-          - os: macos-latest
+          - os: macos-14
             platform: macos-universal
             targets: "aarch64-apple-darwin,x86_64-apple-darwin"
             args: "--target universal-apple-darwin --bundles app,dmg"
+    timeout-minutes: 75
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -101,16 +102,27 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** focuses on the issues reported after 1.0.4: the terminal, the game folder, download controls, and visual consistency.
+            **FlintLauncher v__VERSION__** is a quality-of-life release: more wallpapers, faster downloads, a smarter console, and security hardening.
 
-            - The in-app console now always shows launcher messages (Java, game folder, process start, exit code) as well as Minecraft stdout/stderr. Output is batched so the launcher stays responsive.
-            - Fixed Open game folder, Open version folder, and Open logs. They now use backend commands instead of the frontend opener scope that was rejecting paths.
-            - The game directory can be changed with a native Browse… picker or a typed path. The folder is created, checked for write access, persisted, and the version list refreshes immediately.
-            - Downloads can be paused, resumed, or stopped. Stop removes temporary .part files and keeps completed files for the next attempt.
-            - Redesigned the download bar in the Minecraft launcher style, with a grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
-            - Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
-            - Restyled the memory slider with a block thumb, live value, and 2/4/8/16 GB presets. The default accent is now Minecraft green.
-            - Removed the unfinished Mods library so it can be rebuilt properly later. Existing files in your mods folder are untouched.
+            **New**
+            - Sixteen official Minecraft wallpapers, including Chase the Skies, Copper Spire, Happy Ghasts, Jungle Camp, Lava Chicken, 15th Anniversary, Dungeons, and the Java & Bedrock key art.
+            - The Play page now cross-fades between wallpapers and shows your last-played time and total playtime for the selected version.
+            - Installation list search and sorting by recently played or name, with local play history.
+            - Version picker search and last-played badges.
+            - Console filters (All / Game / Launcher / Errors), follow-tail with “Jump to latest”, line wrapping toggle, line count, and Save log.
+            - Download bar can collapse to a compact pill while downloads continue.
+            - Quick folder shortcuts in Settings for worlds, screenshots, resource packs, shader packs, mods, and logs.
+            - Keyboard shortcuts: Ctrl+Enter to launch, Ctrl+` for the console, Ctrl+, for Settings, Ctrl+1–5 for tabs, Esc to close.
+            - A friendly error boundary so an unexpected UI error never shows a raw stack trace.
+
+            **Fixes and performance**
+            - Downloads resume from `.part` files with HTTP Range, so Stop/Resume and transient network failures no longer restart a file from zero.
+            - Log4Shell protection (CVE-2021-44228): every launch disables Log4j JNDI lookups, protecting Minecraft 1.7–1.18.1 while remaining harmless on modern versions.
+            - The RAM slider is capped at installed memory minus 1 GB, with dynamic presets and total system memory shown.
+            - Real toggle switches replace On/Off text buttons across Settings.
+            - Long lists use content-visibility, wallpapers load lazily, and the selected wallpaper is preloaded.
+            - Page transitions, button/card motion, a progress shimmer, and a proper toast stack, all disabled by Reduce motion.
+            - CI now builds macOS on `macos-14` and verifies every release asset and `latest.json` key before the draft can be published.
 
             Requires the Java runtime declared by each version (Java 25 for 26.3). Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true
@@ -137,3 +149,58 @@ jobs:
             src-tauri/target/universal-apple-darwin/release/bundle/**/*.app.tar.gz
             src-tauri/target/universal-apple-darwin/release/bundle/**/*.sig
           if-no-files-found: ignore
+
+  verify:
+    name: Verify release assets
+    needs: release
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify draft assets and updater manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="flintlauncher-v${VERSION}"
+          echo "Verifying ${TAG}"
+
+          # The release jobs create the draft in parallel, so give GitHub a
+          # moment to finish uploading before we inspect it.
+          for _ in $(seq 1 24); do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            sleep 10
+          done
+
+          gh release view "$TAG" --json assets --jq '.assets[].name' | sort > assets.txt
+          cat assets.txt
+
+          for suffix in .msi .exe .deb .AppImage .dmg .app.tar.gz .sig; do
+            if ! grep -q "${suffix}$" assets.txt; then
+              echo "::error::Release is missing a ${suffix} asset"
+              exit 1
+            fi
+          done
+
+          gh release download "$TAG" --pattern latest.json --dir . --clobber
+          VERSION="$VERSION" node - <<'NODE'
+          const fs = require('fs');
+          const manifest = JSON.parse(fs.readFileSync('latest.json', 'utf8'));
+          const keys = Object.keys(manifest.platforms || {});
+          console.log('latest.json version:', manifest.version);
+          console.log('platform keys:', keys.join(', '));
+          if (manifest.version !== process.env.VERSION) {
+            throw new Error(`latest.json version ${manifest.version} does not match ${process.env.VERSION}`);
+          }
+          for (const family of ['windows', 'darwin', 'linux']) {
+            if (!keys.some((key) => key.startsWith(family))) {
+              throw new Error(`latest.json is missing a ${family} platform entry`);
+            }
+          }
+          if (keys.length < 8) {
+            throw new Error(`latest.json only has ${keys.length} platform entries`);
+          }
+          NODE

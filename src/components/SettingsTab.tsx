@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   APP_VERSION,
@@ -13,8 +13,10 @@ import {
   javaInstalled,
   javaStatus,
   memoryMb,
+  memoryMaxMb,
   openExternal,
   openGameDir,
+  openGameSubdir,
   openLogsDir,
   optimizeJvm,
   profile,
@@ -25,7 +27,11 @@ import {
   setAccountMenuOpen,
   setConsoleOpen,
   setError,
+  setGameDirectory,
+  setMemoryMb,
   showNews,
+  showToast,
+  systemMemoryMb,
   updateAccentColor,
   updateCustomResolution,
   updateOptimizeJvm,
@@ -34,12 +40,20 @@ import {
   updateShowNews,
   updateWallpaper,
   wallpaper,
-  setGameDirectory,
-  setMemoryMb,
 } from "../store";
 import UpdateButton from "./UpdateButton";
+import ToggleSwitch from "./ToggleSwitch";
 import { ExternalLink, Folder, JavaCup, Terminal, User } from "./Icons";
 import steve from "../assets/images/steve.png";
+
+const FOLDERS: { id: string; label: string }[] = [
+  { id: "saves", label: "Worlds" },
+  { id: "screenshots", label: "Screenshots" },
+  { id: "resourcepacks", label: "Resource packs" },
+  { id: "shaderpacks", label: "Shader packs" },
+  { id: "mods", label: "Mods" },
+  { id: "logs", label: "Logs" },
+];
 
 function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
@@ -60,6 +74,22 @@ function SettingsTab() {
     const gb = value / 1024;
     return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
   };
+
+  const maxMemory = () => memoryMaxMb();
+  const systemLabel = () => {
+    const total = systemMemoryMb();
+    if (total <= 0) return "";
+    const gb = Math.round(total / 1024);
+    return `${gb} GB installed`;
+  };
+
+  const memoryPercent = () =>
+    Math.max(0, Math.min(100, ((memoryMb() - 1024) / Math.max(1, maxMemory() - 1024)) * 100));
+
+  const memoryPresets = createMemo(() => {
+    const max = maxMemory();
+    return [2048, 4096, 8192, 16384, 32768].filter((value) => value <= max);
+  });
 
   function saveDirectory(event: Event) {
     event.preventDefault();
@@ -82,6 +112,24 @@ function SettingsTab() {
       // The dialog plugin reports a string error; surface it in the banner.
       setError(String(e));
     }
+  }
+
+  async function copyJavaPath() {
+    const binary = javaStatus()?.binary;
+    if (!binary) return;
+    try {
+      await navigator.clipboard.writeText(binary);
+      showToast("Java path copied.", "success");
+    } catch {
+      showToast("Could not copy the Java path.", "error");
+    }
+  }
+
+  function resetAppearance() {
+    updateAccentColor("#3c8527");
+    updateWallpaper("classic");
+    updateReduceMotion(false);
+    showToast("Appearance reset to the Minecraft defaults.", "success");
   }
 
   return (
@@ -141,18 +189,13 @@ function SettingsTab() {
             <span class="settings-value">{memoryLabel()}</span>
           </div>
           <div class="ram-slider">
-            <div
-              class="ram-slider-fill"
-              style={{
-                width: `${((memoryMb() - 1024) / (16384 - 1024)) * 100}%`,
-              }}
-            />
+            <div class="ram-slider-fill" style={{ width: `${memoryPercent()}%` }} />
             <input
               id="memory"
               class="range-input"
               type="range"
               min="1024"
-              max="16384"
+              max={maxMemory()}
               step="512"
               value={memoryMb()}
               onInput={(event) => setMemoryMb(Number(event.currentTarget.value))}
@@ -160,11 +203,11 @@ function SettingsTab() {
           </div>
           <div class="ram-scale" aria-hidden="true">
             <span>1 GB</span>
-            <span>8 GB</span>
-            <span>16 GB</span>
+            <span>{Math.round(maxMemory() / 2048)} GB</span>
+            <span>{Math.round(maxMemory() / 1024)} GB</span>
           </div>
           <div class="ram-presets">
-            <For each={[2048, 4096, 8192, 16384]}>
+            <For each={memoryPresets()}>
               {(value) => (
                 <button
                   type="button"
@@ -178,7 +221,8 @@ function SettingsTab() {
             </For>
           </div>
           <p class="field-hint">
-            2 GB is enough for vanilla Minecraft. Increase it if you use large worlds or many mods.
+            2 GB is enough for vanilla Minecraft. The slider stops 1 GB below your installed
+            memory{systemLabel() ? ` (${systemLabel()})` : ""}, so the game never starves the system.
           </p>
         </div>
 
@@ -187,13 +231,11 @@ function SettingsTab() {
             <strong>Custom resolution</strong>
             <span>Start the game at a specific window size instead of 854×480.</span>
           </div>
-          <button
-            type="button"
-            class="btn btn--small btn--ghost"
-            onClick={() => updateCustomResolution(!customResolution())}
-          >
-            {customResolution() ? "On" : "Off"}
-          </button>
+          <ToggleSwitch
+            checked={customResolution()}
+            onChange={updateCustomResolution}
+            label="Custom resolution"
+          />
         </div>
         <Show when={customResolution()}>
           <div class="settings-field settings-field--nested">
@@ -237,13 +279,11 @@ function SettingsTab() {
             <strong>Performance JVM flags</strong>
             <span>Apply tested G1GC flags to reduce stutter. Safe for vanilla and modded.</span>
           </div>
-          <button
-            type="button"
-            class="btn btn--small btn--ghost"
-            onClick={() => updateOptimizeJvm(!optimizeJvm())}
-          >
-            {optimizeJvm() ? "On" : "Off"}
-          </button>
+          <ToggleSwitch
+            checked={optimizeJvm()}
+            onChange={updateOptimizeJvm}
+            label="Performance JVM flags"
+          />
         </div>
 
         <div class="settings-inline settings-inline--between">
@@ -300,6 +340,26 @@ function SettingsTab() {
             Check again
           </button>
         </div>
+        <Show when={javaStatus()?.binary}>
+          {(binary) => (
+            <div class="java-path">
+              <code title={binary()}>{binary()}</code>
+              <button type="button" class="link-button" onClick={() => void copyJavaPath()}>
+                Copy path
+              </button>
+            </div>
+          )}
+        </Show>
+        <div class="settings-inline settings-inline--between security-row">
+          <div class="status-copy">
+            <strong>Log4Shell protection</strong>
+            <span>
+              Every launch disables Log4j JNDI lookups, protecting older versions (1.7–1.18.1) from
+              CVE-2021-44228. Modern versions ignore the flags.
+            </span>
+          </div>
+          <span class="security-badge">ENABLED</span>
+        </div>
       </section>
 
       <section class="settings-section">
@@ -338,30 +398,23 @@ function SettingsTab() {
             <strong>Reduce motion</strong>
             <span>Disable animations for power saving.</span>
           </div>
-          <button
-            type="button"
-            class="btn btn--small btn--ghost"
-            onClick={() => updateReduceMotion(!reduceMotion())}
-          >
-            {reduceMotion() ? "On" : "Off"}
-          </button>
+          <ToggleSwitch checked={reduceMotion()} onChange={updateReduceMotion} label="Reduce motion" />
         </div>
         <div class="settings-inline settings-inline--between">
           <div class="status-copy">
             <strong>Show news cards</strong>
             <span>Toggle the news strip on the Play page.</span>
           </div>
-          <button
-            type="button"
-            class="btn btn--small btn--ghost"
-            onClick={() => updateShowNews(!showNews())}
-          >
-            {showNews() ? "On" : "Off"}
-          </button>
+          <ToggleSwitch checked={showNews()} onChange={updateShowNews} label="Show news cards" />
         </div>
 
         <div class="settings-field">
-          <label class="field-label">PLAY PAGE BACKGROUND</label>
+          <div class="settings-label-row">
+            <label class="field-label">PLAY PAGE BACKGROUND</label>
+            <button type="button" class="link-button" onClick={resetAppearance}>
+              Reset appearance
+            </button>
+          </div>
           <div class="wallpaper-grid">
             <For each={WALLPAPERS}>
               {(item) => (
@@ -371,13 +424,35 @@ function SettingsTab() {
                   classList={{ "wallpaper-choice--active": wallpaper() === item.id }}
                   onClick={() => updateWallpaper(item.id)}
                   title={item.name}
+                  aria-pressed={wallpaper() === item.id}
                 >
-                  <img src={item.src} alt="" loading="lazy" />
+                  <img src={item.src} alt="" loading="lazy" decoding="async" />
                   <span>{item.name}</span>
                 </button>
               )}
             </For>
           </div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>Folders</h2>
+          <p>Open the folders Minecraft uses. Missing folders are created for you.</p>
+        </div>
+        <div class="folder-grid">
+          <For each={FOLDERS}>
+            {(folder) => (
+              <button
+                type="button"
+                class="folder-tile"
+                onClick={() => void openGameSubdir(folder.id)}
+              >
+                <Folder size={17} />
+                <span>{folder.label}</span>
+              </button>
+            )}
+          </For>
         </div>
       </section>
 
@@ -390,7 +465,12 @@ function SettingsTab() {
           <div class="status-line">
             <Show
               when={profile()}
-              fallback={<span class="status-copy"><strong>No account selected</strong><span>Create an offline account to play.</span></span>}
+              fallback={
+                <span class="status-copy">
+                  <strong>No account selected</strong>
+                  <span>Create an offline account to play.</span>
+                </span>
+              }
             >
               {(active) => (
                 <>
@@ -403,10 +483,47 @@ function SettingsTab() {
               )}
             </Show>
           </div>
-          <button type="button" class="btn btn--small btn--ghost" onClick={() => setAccountMenuOpen(true)}>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => setAccountMenuOpen(true)}
+          >
             <User size={15} />
             Manage accounts
           </button>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>Keyboard shortcuts</h2>
+          <p>Move around the launcher without the mouse.</p>
+        </div>
+        <div class="shortcut-list">
+          <div class="shortcut-row">
+            <span>Launch or install the selected version</span>
+            <kbd>Ctrl</kbd>
+            <kbd>Enter</kbd>
+          </div>
+          <div class="shortcut-row">
+            <span>Show or hide the game console</span>
+            <kbd>Ctrl</kbd>
+            <kbd>`</kbd>
+          </div>
+          <div class="shortcut-row">
+            <span>Open Settings</span>
+            <kbd>Ctrl</kbd>
+            <kbd>,</kbd>
+          </div>
+          <div class="shortcut-row">
+            <span>Switch tabs</span>
+            <kbd>Ctrl</kbd>
+            <kbd>1–5</kbd>
+          </div>
+          <div class="shortcut-row">
+            <span>Close the console, dialog, or menu</span>
+            <kbd>Esc</kbd>
+          </div>
         </div>
       </section>
 
@@ -433,8 +550,8 @@ function SettingsTab() {
           </button>
         </div>
         <p class="disclaimer">
-          Fan-made launcher. Not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark
-          of Mojang Synergies AB.
+          Fan-made launcher. Not affiliated with Mojang Studios or Microsoft. Minecraft is a
+          trademark of Mojang Synergies AB.
         </p>
       </section>
     </div>
