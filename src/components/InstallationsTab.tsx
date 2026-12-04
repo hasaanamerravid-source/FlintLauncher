@@ -38,7 +38,16 @@ const LOADERS = [
   { id: "neoforge", label: "NeoForge" },
 ];
 
-function typeName(type: string) {
+function typeName(type: string, versionId?: string) {
+  const id = versionId?.toLowerCase() ?? "";
+  for (const [key, label] of [
+    ["fabric", "Fabric"],
+    ["quilt", "Quilt"],
+    ["neoforge", "NeoForge"],
+    ["forge", "Forge"],
+  ] as const) {
+    if (id.includes(`-${key}-`)) return label;
+  }
   if (type === "snapshot") return "Snapshot";
   if (type === "old_beta") return "Old beta";
   if (type === "old_alpha") return "Old alpha";
@@ -54,11 +63,16 @@ function InstallationsTab() {
   const [listSearch, setListSearch] = createSignal("");
   const [sortMode, setSortMode] = createSignal<"recent" | "name">("recent");
   const [loader, setLoader] = createSignal("vanilla");
-  const [baseVersion, setBaseVersion] = createSignal("26.3");
+  const [baseVersion, setBaseVersion] = createSignal(
+    KNOWN_VERSIONS.find((version) => version.type === "release")?.id ?? "26.3",
+  );
   const [loaderVersions, setLoaderVersions] = createSignal<string[]>([]);
   const [loaderVersion, setLoaderVersion] = createSignal("");
   const [loadingLoaders, setLoadingLoaders] = createSignal(false);
   const [confirmUninstall, setConfirmUninstall] = createSignal<McVersion | null>(null);
+  const [latestRelease, setLatestRelease] = createSignal(
+    KNOWN_VERSIONS.find((version) => version.type === "release")?.id ?? "26.3",
+  );
 
   createEffect(() => {
     if (pickerOpen()) {
@@ -67,6 +81,19 @@ function InstallationsTab() {
         void fetchVersionManifest().then((m) => {
           if (m) {
             setAllVersions(m.versions);
+            if (m.latest?.release) {
+              setLatestRelease(m.latest.release);
+            } else {
+              const release = m.versions.find((version) => version.type === "release");
+              if (release) setLatestRelease(release.id);
+            }
+            setBaseVersion((current) =>
+              m.versions.some((version) => version.id === current)
+                ? current
+                : (m.latest?.release ??
+                  m.versions.find((version) => version.type === "release")?.id ??
+                  current),
+            );
           } else {
             // Offline: still offer the known latest release and snapshot so
             // the picker is never empty. The custom version field remains.
@@ -172,8 +199,12 @@ function InstallationsTab() {
                 Minecraft isn’t installed in this launcher directory. Install a version to start
                 playing. Nothing downloads until you confirm it.
               </p>
-              <button type="button" class="btn btn--primary" onClick={() => chooseVersion("26.3")}>
-                Install Minecraft 26.3
+              <button
+                type="button"
+                class="btn btn--primary"
+                onClick={() => chooseVersion(latestRelease())}
+              >
+                Install Minecraft {latestRelease()}
               </button>
             </div>
           }
@@ -244,7 +275,7 @@ function InstallationsTab() {
                 <div class="installation-copy">
                   <div class="installation-name">{versionLabel(version.id)}</div>
                   <div class="installation-meta">
-                    Minecraft {version.id} · {typeName(version.type)}
+                    Minecraft {version.id} · {typeName(version.type, version.id)}
                     <Show when={stats()}>
                       {(record) => (
                         <span class="installation-history">
@@ -346,7 +377,7 @@ function InstallationsTab() {
                       <img class="version-pick-icon" src={grassIcon} alt="" />
                       <div class="version-pick-copy">
                         <div class="version-pick-label">{v.id}</div>
-                        <div class="version-pick-id">{typeName(v.type)}</div>
+                        <div class="version-pick-id">{typeName(v.type, v.id)}</div>
                       </div>
                       <Show
                         when={isInstalledCached(v.id)}

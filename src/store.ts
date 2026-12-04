@@ -47,6 +47,9 @@ export const KNOWN_VERSIONS: KnownVersion[] = [
   { id: "26.4-pre-2", label: "Latest snapshot", type: "snapshot" },
 ];
 
+const DEFAULT_VERSION_ID =
+  KNOWN_VERSIONS.find((version) => version.type === "release")?.id ?? "26.3";
+
 export interface VersionOption {
   id: string;
   label: string;
@@ -70,7 +73,7 @@ export const [isAuthenticated, setIsAuthenticated] = createSignal(false);
 export const [profile, setProfile] = createSignal<Profile | null>(null);
 export const [profiles, setProfiles] = createSignal<Profile[]>([]);
 export const [installedVersions, setInstalledVersions] = createSignal<McVersion[]>([]);
-export const [selectedVersion, setSelectedVersion] = createSignal<string>("26.3");
+export const [selectedVersion, setSelectedVersion] = createSignal<string>(DEFAULT_VERSION_ID);
 export const [selectedInstalled, setSelectedInstalled] = createSignal(false);
 export const [checkingInstall, setCheckingInstall] = createSignal(false);
 export const [currentTab, setCurrentTab] = createSignal<Tab>("play");
@@ -257,6 +260,7 @@ export interface JavaStatus {
 }
 
 export const [javaStatus, setJavaStatus] = createSignal<JavaStatus | null>(null);
+let javaCheckToken = 0;
 export const [offlineMode, setOfflineMode] = createSignal(false);
 export const [toasts, setToasts] = createSignal<ToastMessage[]>([]);
 
@@ -767,16 +771,22 @@ export async function setGameDirectory(dir: string) {
 }
 
 export async function checkJava(versionId?: string) {
+  const token = ++javaCheckToken;
   try {
     const status = await invoke<JavaStatus>("check_java_installed", {
       version_id: versionId ?? selectedVersion(),
     });
-    setJavaStatus(status);
-    setJavaInstalled(status.installed);
+    // Ignore a stale reply if the user changed versions while it was running.
+    if (token === javaCheckToken) {
+      setJavaStatus(status);
+      setJavaInstalled(status.installed);
+    }
     return status.installed;
   } catch {
-    setJavaStatus(null);
-    setJavaInstalled(false);
+    if (token === javaCheckToken) {
+      setJavaStatus(null);
+      setJavaInstalled(false);
+    }
     return false;
   }
 }
@@ -807,7 +817,7 @@ export async function addOfflineAccount(name: string) {
   try {
     const created = await invoke<Profile>("create_offline_profile", {
       name: trimmed,
-      version: selectedVersion() || "26.3",
+      version: selectedVersion() || DEFAULT_VERSION_ID,
     });
     const ps = await reloadProfiles();
     setProfile(ps.find((p) => p.id === created.id) || created);
@@ -941,8 +951,12 @@ export async function launchVersion(versionId: string) {
 
   const hasJava = await checkJava(versionId);
   if (!hasJava) {
-    const required = javaStatus()?.required_major ?? 8;
-    const message = `Java ${required} or newer is required by Minecraft ${versionId}, but a compatible runtime was not found. Install Java ${required} and make sure \`java\` is on your PATH, then try again.`;
+    const status = javaStatus();
+    const required = status?.required_major ?? 8;
+    const detected = status?.detected_major;
+    const message = detected
+      ? `Minecraft ${versionId} needs Java ${required} or newer, but Java ${detected} was found. Install Java ${required} and try again.`
+      : `Minecraft ${versionId} needs Java ${required} or newer, but no Java runtime was found. Install Java ${required} (or set JAVA_HOME) and try again.`;
     appendGameLog(message, "stderr", versionId);
     setError(message);
     showToast("A compatible Java runtime is required to launch this version.", "error");

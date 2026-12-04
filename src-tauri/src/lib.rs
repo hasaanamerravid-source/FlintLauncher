@@ -100,12 +100,6 @@ pub struct LoggingFile {
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct VersionLatestRaw {
-    pub release: String,
-    pub snapshot: String,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Library {
     pub name: String,
     pub downloads: Option<LibraryDownloads>,
@@ -439,6 +433,52 @@ fn versions_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("versions")
 }
 
+fn version_folder_names(game_dir: &Path) -> HashSet<String> {
+    let mut names = HashSet::new();
+    if let Ok(entries) = fs::read_dir(versions_dir(game_dir)) {
+        for entry in entries.flatten() {
+            if entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                names.insert(entry.file_name().to_string_lossy().to_string());
+            }
+        }
+    }
+    names
+}
+
+/// Forge/NeoForge installers expect Mojang's object-format profile file. If an
+/// old FlintLauncher array is in the way, keep a backup instead of overwriting
+/// it silently, then write a minimal valid file.
+fn ensure_installer_profiles(game_dir: &Path) -> Result<(), String> {
+    let path = game_dir.join("launcher_profiles.json");
+    if path.exists() {
+        let text = fs::read_to_string(&path).unwrap_or_default();
+        if serde_json::from_str::<Value>(&text)
+            .map(|value| value.is_object())
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
+        let backup = game_dir.join("launcher_profiles.flint-backup.json");
+        fs::rename(&path, &backup)
+            .map_err(|e| format!("Could not back up launcher_profiles.json: {}", e))?;
+    }
+    let minimal = serde_json::json!({
+        "profiles": {},
+        "settings": {},
+        "version": 3
+    });
+    fs::write(
+        &path,
+        serde_json::to_string_pretty(&minimal).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| {
+        format!(
+            "Could not create launcher_profiles.json for the installer: {}",
+            e
+        )
+    })
+}
+
 fn libraries_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("libraries")
 }
@@ -451,6 +491,65 @@ fn profiles_path(game_dir: &Path) -> PathBuf {
     // Use a FlintLauncher-specific file so we never clobber or read the
     // official launcher's `launcher_profiles.json` (object format).
     game_dir.join("flint_accounts.json")
+}
+
+/// Version ids become folder names. Reject separators, parent traversal,
+/// drive prefixes and empty/oversized values before anything touches disk.
+fn valid_version_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && trimmed == value
+        && trimmed.len() <= 128
+        && !trimmed.contains("..")
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains(':')
+        && !Path::new(trimmed).is_absolute()
+}
+
+/// Turn a path from remote metadata into a relative path that can be joined
+/// under `libraries/` or `assets/` without escaping the game directory.
+fn safe_relative_path(value: &str) -> Option<PathBuf> {
+    use std::path::Component;
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => clean.push(part),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if clean.as_os_str().is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+/// Join a path from remote metadata under a trusted root, rejecting absolute
+/// paths and `..` so a malicious library URL cannot write outside `libraries/`.
+fn safe_library_path(root: &Path, value: &str) -> Option<PathBuf> {
+    safe_relative_path(value).map(|relative| root.join(relative))
+}
+
+/// Offline names follow the vanilla 3-16 character `[A-Za-z0-9_]` rule so the
+/// same name produces the same offline UUID everywhere.
+fn validate_offline_name(name: &str) -> Result<(), String> {
+    let length = name.chars().count();
+    if !(3..=16).contains(&length) {
+        return Err("Offline usernames must be between 3 and 16 characters.".to_string());
+    }
+    if !name
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    {
+        return Err("Offline usernames can only use letters, numbers and underscores.".to_string());
+    }
+    Ok(())
 }
 
 // -----------------------------------------------------------------------------
@@ -539,6 +638,9 @@ async fn fetch_fabric_versions(
     state: tauri::State<'_, Arc<AppState>>,
     game_version: String,
 ) -> Result<Vec<String>, String> {
+    if !valid_version_id(&game_version) {
+        return Err("Invalid game version.".to_string());
+    }
     let url = format!(
         "https://meta.fabricmc.net/v2/versions/loader/{}",
         game_version
@@ -576,6 +678,9 @@ async fn fetch_quilt_versions(
     state: tauri::State<'_, Arc<AppState>>,
     game_version: String,
 ) -> Result<Vec<String>, String> {
+    if !valid_version_id(&game_version) {
+        return Err("Invalid game version.".to_string());
+    }
     let url = format!(
         "https://meta.quiltmc.org/v3/versions/loader/{}",
         game_version
@@ -613,6 +718,9 @@ async fn fetch_forge_versions(
     state: tauri::State<'_, Arc<AppState>>,
     game_version: String,
 ) -> Result<Vec<String>, String> {
+    if !valid_version_id(&game_version) {
+        return Err("Invalid game version.".to_string());
+    }
     let text = state
         .http
         .get("https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json")
@@ -643,11 +751,30 @@ async fn fetch_forge_versions(
 
 /// Fetch available NeoForge loader versions (recent). Filters to the matching
 /// Minecraft minor line when possible.
+/// NeoForge's Maven versions do not use the Minecraft version verbatim.
+/// 1.20.1 uses the legacy `47.1.x` line, while 1.20.2+ and 1.21+ drop the
+/// leading `1.` (for example 1.21.1 -> `21.1.x`).
+fn neoforge_prefix(game_version: &str) -> String {
+    let parts: Vec<&str> = game_version.split('.').collect();
+    if game_version == "1.20.1" {
+        return "47.1".to_string();
+    }
+    if parts.first() == Some(&"1") && parts.len() >= 2 {
+        let minor = parts[1];
+        let patch = parts.get(2).copied().unwrap_or("0");
+        return format!("{}.{}", minor, patch);
+    }
+    parts.iter().take(2).copied().collect::<Vec<_>>().join(".")
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn fetch_neoforge_versions(
     state: tauri::State<'_, Arc<AppState>>,
     game_version: String,
 ) -> Result<Vec<String>, String> {
+    if !valid_version_id(&game_version) {
+        return Err("Invalid game version.".to_string());
+    }
     let text = state
         .http
         .get("https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml")
@@ -666,25 +793,18 @@ async fn fetch_neoforge_versions(
             versions.push(part[..end].to_string());
         }
     }
-    // Filter by game version major.minor (e.g. 26.1 -> 26.1.x)
-    let prefix = game_version
-        .split('.')
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(".");
+    // Filter by the NeoForge line that belongs to this Minecraft version.
+    let prefix = neoforge_prefix(&game_version);
     let filtered: Vec<String> = versions
         .iter()
         .filter(|v| v.starts_with(&format!("{}.", prefix)))
         .cloned()
         .collect();
-    if filtered.is_empty() {
-        // Fall back to the last 5 versions overall.
-        let start = versions.len().saturating_sub(5);
-        Ok(versions[start..].to_vec())
-    } else {
-        let start = filtered.len().saturating_sub(5);
-        Ok(filtered[start..].to_vec())
-    }
+    // Do not fall back to unrelated game versions: offering a Forge build for
+    // the wrong Minecraft version produces a broken install. The UI disables
+    // Install when the list is empty.
+    let start = filtered.len().saturating_sub(5);
+    Ok(filtered[start..].to_vec())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -696,6 +816,21 @@ async fn install_loader_version(
     loader_type: String,
     loader_version: String,
 ) -> Result<String, String> {
+    // Validate every id before it becomes part of a path. Unknown loader
+    // types must not leave an empty versions/<id>/ folder behind either.
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    if !valid_version_id(&base_version) || !valid_version_id(&loader_version) {
+        return Err("Invalid loader version.".to_string());
+    }
+    if !matches!(
+        loader_type.as_str(),
+        "fabric" | "quilt" | "forge" | "neoforge"
+    ) {
+        return Err(format!("Unknown loader type: {}", loader_type));
+    }
+
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
     let download = state.download.clone();
@@ -761,7 +896,11 @@ async fn install_loader_version(
                 );
                 if let Some(downloads) = &lib.downloads {
                     if let Some(artifact) = &downloads.artifact {
-                        let dest = libraries_dir(&game_dir).join(&artifact.path);
+                        let Some(dest) =
+                            safe_library_path(&libraries_dir(&game_dir), &artifact.path)
+                        else {
+                            return Err(format!("Unsafe library path: {}", artifact.path));
+                        };
                         if !dest.exists() {
                             download_file(
                                 &http,
@@ -777,7 +916,10 @@ async fn install_loader_version(
                     }
                     if let Some(classifiers) = &downloads.classifiers {
                         for (_key, dl) in classifiers {
-                            let dest = libraries_dir(&game_dir).join(&dl.path);
+                            let Some(dest) = safe_library_path(&libraries_dir(&game_dir), &dl.path)
+                            else {
+                                return Err(format!("Unsafe library path: {}", dl.path));
+                            };
                             if !dest.exists() {
                                 download_file(
                                     &http,
@@ -796,7 +938,9 @@ async fn install_loader_version(
                     // Fabric/Quilt style: Maven coordinates + a `url` base.
                     let base = lib.url.as_deref().unwrap_or("");
                     if !base.is_empty() {
-                        let dest = libraries_dir(&game_dir).join(&path);
+                        let Some(dest) = safe_library_path(&libraries_dir(&game_dir), &path) else {
+                            return Err(format!("Unsafe library path: {}", path));
+                        };
                         if !dest.exists() {
                             let url = format!("{}/{}", base.trim_end_matches('/'), path);
                             download_file(
@@ -834,6 +978,12 @@ async fn install_loader_version(
                 ),
                 _ => unreachable!(),
             };
+
+            // The installer needs a complete base game and an official-format
+            // launcher_profiles.json. A failed base install must stop here.
+            install_version(state, app.clone(), base_version.clone()).await?;
+            ensure_installer_profiles(&game_dir)?;
+
             let installer_path = ver_dir.join("installer.jar");
             emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
             download_file(
@@ -847,20 +997,99 @@ async fn install_loader_version(
             )
             .await?;
 
-            // Ensure base Minecraft is installed first.
-            let _ = install_version(state, app.clone(), base_version.clone()).await;
-
+            let before = version_folder_names(&game_dir);
             emit_install(&app, "libraries", "Running installer…".to_string(), 0, 1);
-            let status = Command::new("java")
-                .arg("-jar")
-                .arg(&installer_path)
-                .arg("--installClient")
-                .arg(&game_dir)
-                .status()
-                .map_err(|e| format!("Could not run installer: {}", e))?;
-            if !status.success() {
-                return Err(format!("Installer exited with status {}", status));
+
+            // The installer is a blocking JVM process; keep it off the async
+            // runtime and hide the console window on Windows.
+            let installer_for_task = installer_path.clone();
+            let dir_for_task = game_dir.clone();
+            let output = tokio::task::spawn_blocking(move || {
+                let mut command = Command::new(java_binary());
+                command
+                    .arg("-jar")
+                    .arg(&installer_for_task)
+                    .arg("--installClient")
+                    .arg(&dir_for_task);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                }
+                command.output()
+            })
+            .await
+            .map_err(|e| format!("Could not run the installer: {}", e))?
+            .map_err(|e| format!("Could not run the installer: {}", e))?;
+            if !output.status.success() {
+                let tail = String::from_utf8_lossy(&output.stderr);
+                let tail = tail.lines().rev().take(6).collect::<Vec<_>>().join("\n");
+                return Err(format!(
+                    "The {} installer exited with status {}. {}",
+                    loader_type, output.status, tail
+                ));
             }
+
+            // Find the version folder the installer created. Forge normally
+            // uses `<mc>-forge-<version>`, NeoForge uses `neoforge-<version>`;
+            // the UI asked for `<mc>-<loader>-<version>`.
+            let after = version_folder_names(&game_dir);
+            let created: Vec<String> = after.difference(&before).cloned().collect();
+            let generated = created
+                .iter()
+                .find(|id| id.contains(&loader_version) && id.contains(&loader_type))
+                .or_else(|| created.iter().find(|id| id.contains(&loader_version)))
+                .or_else(|| created.first())
+                .cloned()
+                .or_else(|| {
+                    if ver_dir.join(format!("{}.json", version_id)).exists() {
+                        Some(version_id.clone())
+                    } else {
+                        None
+                    }
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "The {} installer finished but did not create a version folder.",
+                        loader_type
+                    )
+                })?;
+
+            let generated_dir = versions_dir(&game_dir).join(&generated);
+            let generated_json = generated_dir.join(format!("{}.json", generated));
+            if generated != version_id {
+                // Move the generated metadata into the id the frontend
+                // remembers, so Retry/Play target the same folder.
+                if ver_dir.exists() {
+                    fs::remove_dir_all(&ver_dir).map_err(|e| e.to_string())?;
+                }
+                fs::rename(&generated_dir, &ver_dir)
+                    .map_err(|e| format!("Could not move the installed version: {}", e))?;
+                fs::rename(
+                    ver_dir.join(format!("{}.json", generated)),
+                    ver_dir.join(format!("{}.json", version_id)),
+                )
+                .map_err(|e| format!("Could not finalize the installed version: {}", e))?;
+            } else if !generated_json.exists() {
+                return Err(format!(
+                    "The {} installer did not write version metadata.",
+                    loader_type
+                ));
+            }
+
+            // Rewrite the internal id so launch/list match the folder name.
+            let final_json = ver_dir.join(format!("{}.json", version_id));
+            let raw = fs::read_to_string(&final_json).map_err(|e| e.to_string())?;
+            let mut value: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("Installer metadata could not be parsed: {}", e))?;
+            if let Some(object) = value.as_object_mut() {
+                object.insert("id".to_string(), Value::String(version_id.clone()));
+            }
+            let raw = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+            fs::write(&final_json, raw).map_err(|e| e.to_string())?;
+
+            // Remove the installer jar we downloaded into the version folder.
+            let _ = fs::remove_file(&installer_path);
             Ok(format!(
                 "Installed {} (loader {})",
                 version_id, loader_version
@@ -917,7 +1146,15 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
             });
         }
     }
-    out.sort_by(|a, b| b.release_time.cmp(&a.release_time));
+    out.sort_by(|a, b| {
+        if !a.release_time.is_empty() && !b.release_time.is_empty() {
+            b.release_time.cmp(&a.release_time)
+        } else {
+            // Fall back to a numeric version sort for folders without a
+            // release timestamp (for example freshly installed custom IDs).
+            compare_versions(&b.id, &a.id)
+        }
+    });
     Ok(out)
 }
 
@@ -1009,6 +1246,9 @@ async fn get_version_detail(
 ) -> Result<VersionDetail, String> {
     // Local-only: reading a version never contacts Mojang. Installation is the
     // only command that is allowed to download metadata.
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
     let game_dir = state.game_dir.read().await.clone();
     let path = versions_dir(&game_dir)
         .join(&version_id)
@@ -1056,6 +1296,14 @@ async fn create_offline_profile(
     name: String,
     version: String,
 ) -> Result<Profile, String> {
+    validate_offline_name(&name)?;
+    let mut profiles = list_profiles(state.clone()).await.unwrap_or_default();
+    if profiles
+        .iter()
+        .any(|profile| profile.name.eq_ignore_ascii_case(&name))
+    {
+        return Err("An account with that name already exists.".to_string());
+    }
     let id = Uuid::new_v4().to_string();
     // Offline UUID per Minecraft's scheme: UUID.nameUUIDFromBytes("OfflinePlayer:<name>")
     let offline_uuid =
@@ -1072,7 +1320,6 @@ async fn create_offline_profile(
         avatar: None,
         default: true,
     };
-    let mut profiles = list_profiles(state.clone()).await.unwrap_or_default();
     // mark all non-default
     for p in profiles.iter_mut() {
         p.default = false;
@@ -1131,6 +1378,9 @@ async fn launch_game(
         ),
     );
     // Resolve game directory (owned String) and drop the read guard promptly.
+    if !valid_version_id(&request.version_id) {
+        return Err("Invalid version id.".to_string());
+    }
     let game_dir: String = {
         let dir = state.game_dir.read().await;
         request
@@ -1211,7 +1461,9 @@ async fn launch_game(
         }
 
         if let Some(artifact) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
-            let path = lib_dir.join(&artifact.path);
+            let Some(path) = safe_library_path(&lib_dir, &artifact.path) else {
+                return Err(format!("Unsafe library path: {}", artifact.path));
+            };
             if path.exists() {
                 classpath_entries.push(path.to_string_lossy().to_string());
                 if maven_classifier(lib).is_some() {
@@ -1220,10 +1472,24 @@ async fn launch_game(
             } else {
                 missing_files.push(artifact.path.clone());
             }
+        } else if let Some(relative) = maven_path(lib) {
+            // Fabric/Quilt profiles describe libraries with Maven coordinates
+            // and a repository `url` instead of a downloads block. They still
+            // have to be on the classpath or the loader main class is missing.
+            let Some(path) = safe_library_path(&lib_dir, &relative) else {
+                return Err(format!("Unsafe library path: {}", relative));
+            };
+            if path.exists() {
+                classpath_entries.push(path.to_string_lossy().to_string());
+            } else {
+                missing_files.push(relative);
+            }
         }
 
         if let Some(native_download) = old_native_classifier(lib) {
-            let path = lib_dir.join(&native_download.path);
+            let Some(path) = safe_library_path(&lib_dir, &native_download.path) else {
+                return Err(format!("Unsafe library path: {}", native_download.path));
+            };
             if path.exists() {
                 classpath_entries.push(path.to_string_lossy().to_string());
                 // Older metadata expects every native at the root of
@@ -1307,6 +1573,7 @@ async fn launch_game(
     vars.insert("assets_index_name", assets_name.clone());
     vars.insert("auth_uuid", player_uuid);
     vars.insert("auth_access_token", "0".to_string());
+    vars.insert("auth_session", "0".to_string());
     vars.insert("clientid", "0".to_string());
     vars.insert("auth_xuid", "0".to_string());
     vars.insert("user_type", "legacy".to_string());
@@ -1434,6 +1701,22 @@ async fn launch_game(
             ));
         }
         _ => {}
+    }
+    if let Some(detected) = detect_java_major() {
+        // Never block a newer runtime (newer Minecraft loves them), but tell the
+        // player-facing console so old versions that need Java 8 are not
+        // silently started on a runtime known to crash.
+        if detected > required_java {
+            emit_game_log(
+                &app,
+                &request.version_id,
+                "launcher",
+                &format!(
+                    "Java {} is newer than the runtime this version targets ({}); older versions may misbehave on very new runtimes.",
+                    detected, required_java
+                ),
+            );
+        }
     }
 
     emit_launch(&app, "starting", "Starting the JVM…", 55);
@@ -1784,11 +2067,7 @@ async fn open_version_dir(
     app: tauri::AppHandle,
     version_id: String,
 ) -> Result<String, String> {
-    if version_id.is_empty()
-        || version_id.contains("..")
-        || version_id.contains('/')
-        || version_id.contains('\\')
-    {
+    if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
     }
     let game_dir = state.game_dir.read().await.clone();
@@ -1955,11 +2234,25 @@ fn resolve_version_detail_inner(
     if detail.java_version.is_none() {
         detail.java_version = base.java_version.clone();
     }
-    // Libraries: base first, then child's. Deduplicate by Maven name so a
-    // shared dependency (e.g. ASM) isn't loaded twice.
-    let mut libs = base.libraries.clone();
-    for lib in detail.libraries.clone() {
-        if !libs.iter().any(|existing| existing.name == lib.name) {
+    if detail.logging.is_none() {
+        // Loader profiles usually omit Mojang's logging block; inherit it so
+        // Log4Shell protection and the expected Log4j config still apply.
+        detail.logging = base.logging.clone();
+    }
+    // Libraries: start with the base, then let the loader override matching
+    // Maven coordinates (group:artifact[:classifier]) as Mojang's launcher does.
+    let mut libs: Vec<Library> = Vec::new();
+    let mut positions: HashMap<String, usize> = HashMap::new();
+    for lib in base
+        .libraries
+        .into_iter()
+        .chain(detail.libraries.iter().cloned())
+    {
+        let key = library_identity(&lib);
+        if let Some(index) = positions.get(&key).copied() {
+            libs[index] = lib;
+        } else {
+            positions.insert(key, libs.len());
             libs.push(lib);
         }
     }
@@ -2142,9 +2435,10 @@ fn should_apply_library_with_features(
     let Some(rules) = &lib.rules else {
         return true;
     };
-    // If the list only contains "disallow" rules, the default is allowed.
-    let has_allow = rules.iter().any(|r| r.action == "allow");
-    let mut allow = !has_allow;
+    // Mojang's rule algorithm starts disallowed: the first matching rule
+    // decides, and a library with only `disallow` entries stays hidden unless
+    // an `allow` rule also matches. This matters for loader metadata.
+    let mut allow = false;
     for rule in rules {
         let os_match = rule
             .os
@@ -2191,6 +2485,18 @@ fn library_applies_for(lib: &Library, os_name: &str, arch: &str) -> bool {
     }
 }
 
+/// Group and artifact identify a dependency regardless of version, so a
+/// loader's newer copy can replace the base game's copy instead of both being
+/// put on the classpath.
+fn library_identity(lib: &Library) -> String {
+    let mut parts = lib.name.split(':');
+    let group = parts.next().unwrap_or_default();
+    let artifact = parts.next().unwrap_or_default();
+    let _version = parts.next();
+    let classifier = parts.next().unwrap_or_default();
+    format!("{}:{}:{}", group, artifact, classifier)
+}
+
 /// The fourth Maven coordinate part is the classifier, if one is present.
 /// The names look like `group:artifact:version[:classifier]`.
 fn maven_classifier(lib: &Library) -> Option<&str> {
@@ -2209,18 +2515,29 @@ fn maven_path(lib: &Library) -> Option<String> {
     let artifact = parts.next()?;
     let version = parts.next()?;
     let classifier = parts.next().filter(|c| !c.is_empty());
+    for part in [group, artifact, version] {
+        if part.is_empty() || part.contains('/') || part.contains('\\') || part.contains("..") {
+            return None;
+        }
+    }
+    if classifier.is_some_and(|value| {
+        value.is_empty() || value.contains('/') || value.contains('\\') || value.contains("..")
+    }) {
+        return None;
+    }
     let mut file = format!("{}-{}", artifact, version);
     if let Some(c) = classifier {
         file.push_str(&format!("-{}", c));
     }
     file.push_str(".jar");
-    Some(format!(
+    safe_relative_path(&format!(
         "{}/{}/{}/{}",
         group.replace('.', "/"),
         artifact,
         version,
         file
     ))
+    .map(|path| path.to_string_lossy().replace('\\', "/"))
 }
 
 /// Modern version metadata (1.19+) lists native libraries as ordinary
@@ -2305,12 +2622,12 @@ fn native_category(lib: &Library) -> &'static str {
 /// naming them as Maven classifiers.
 fn old_native_classifier(lib: &Library) -> Option<&LibraryDownload> {
     let key = platform_native_key();
-    let native_name = lib.natives.as_ref()?.get(&key)?;
-    lib.downloads
-        .as_ref()?
-        .classifiers
-        .as_ref()?
-        .get(native_name)
+    let raw = lib.natives.as_ref()?.get(&key)?;
+    let classifiers = lib.downloads.as_ref()?.classifiers.as_ref()?;
+    // Old metadata writes names like `natives-windows-${arch}`. Mojang
+    // substitutes 64 for x86_64/arm64 and 32 for 32-bit x86.
+    let resolved = raw.replace("${arch}", if current_arch() == "x86" { "32" } else { "64" });
+    classifiers.get(&resolved).or_else(|| classifiers.get(raw))
 }
 
 fn extract_natives(jar: &Path, dest: &Path) -> Result<(), String> {
@@ -2820,7 +3137,7 @@ async fn install_version(
     let state_ref = state.inner().clone();
     let _install_guard = state_ref.begin_install();
 
-    if version_id.contains("..") || version_id.contains('/') || version_id.contains('\\') {
+    if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
     }
 
@@ -3035,7 +3352,9 @@ async fn install_version(
             .as_ref()
             .and_then(|downloads| downloads.artifact.as_ref())
         {
-            let destination = lib_dir.join(&artifact.path);
+            let Some(destination) = safe_library_path(&lib_dir, &artifact.path) else {
+                return Err(format!("Unsafe library path: {}", artifact.path));
+            };
             done += download_file(
                 &http,
                 &artifact.url,
@@ -3066,7 +3385,9 @@ async fn install_version(
         // Older metadata stores natives in a separate classifier map. Those
         // versions expect the files at the root of the natives folder.
         if let Some(native_download) = old_native_classifier(lib) {
-            let destination = lib_dir.join(&native_download.path);
+            let Some(destination) = safe_library_path(&lib_dir, &native_download.path) else {
+                return Err(format!("Unsafe library path: {}", native_download.path));
+            };
             done += download_file(
                 &http,
                 &native_download.url,
@@ -3266,11 +3587,7 @@ async fn uninstall_version(
     state: tauri::State<'_, Arc<AppState>>,
     version_id: String,
 ) -> Result<(), String> {
-    if version_id.is_empty()
-        || version_id.contains("..")
-        || version_id.contains('/')
-        || version_id.contains('\\')
-    {
+    if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
     }
     {
@@ -4005,9 +4322,148 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        VersionDetail, classifier_arch_allowed_for, compare_versions, java_major_version,
-        json_rule_matches, library_applies_for, native_category, native_classifier_allowed_for,
+        Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
+        is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
+        library_identity, maven_path, native_category, native_classifier_allowed_for,
+        neoforge_prefix, safe_relative_path, valid_version_id,
     };
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn temp_game_dir(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("flint-test-{}-{}", tag, uuid::Uuid::new_v4()))
+    }
+
+    fn write_version(
+        game_dir: &Path,
+        id: &str,
+        inherits: Option<&str>,
+        asset_index: Option<&str>,
+        jar: bool,
+    ) {
+        let dir = game_dir.join("versions").join(id);
+        fs::create_dir_all(&dir).unwrap();
+        let mut value = serde_json::json!({
+            "id": id,
+            "type": "release",
+            "mainClass": "net.minecraft.client.main.Main",
+            "libraries": []
+        });
+        if let Some(base) = inherits {
+            value["inheritsFrom"] = serde_json::Value::String(base.to_string());
+        }
+        if let Some(index) = asset_index {
+            value["assetIndex"] = serde_json::json!({
+                "id": index,
+                "sha1": "0123456789abcdef0123456789abcdef01234567",
+                "size": 1,
+                "totalSize": 1,
+                "url": "https://example.invalid/index.json"
+            });
+        }
+        fs::write(
+            dir.join(format!("{}.json", id)),
+            serde_json::to_string(&value).unwrap(),
+        )
+        .unwrap();
+        if jar {
+            fs::write(dir.join(format!("{}.jar", id)), b"jar").unwrap();
+        }
+        if let Some(index) = asset_index {
+            let indexes = game_dir.join("assets").join("indexes");
+            fs::create_dir_all(&indexes).unwrap();
+            fs::write(indexes.join(format!("{}.json", index)), b"{}").unwrap();
+        }
+    }
+
+    fn library(name: &str) -> Library {
+        serde_json::from_value(serde_json::json!({
+            "name": name,
+            "downloads": null,
+            "rules": null,
+            "natives": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn rejects_path_traversal_in_version_ids() {
+        assert!(valid_version_id("26.3-fabric-0.17.2"));
+        assert!(valid_version_id("1.20.1-forge-47.2.0"));
+        assert!(!valid_version_id("../escape"));
+        assert!(!valid_version_id("a/b"));
+        assert!(!valid_version_id("a\\b"));
+        assert!(!valid_version_id("C:evil"));
+        assert!(!valid_version_id(""));
+    }
+
+    #[test]
+    fn maven_paths_stay_inside_libraries() {
+        assert_eq!(
+            maven_path(&library("net.fabricmc:fabric-loader:0.17.2")).as_deref(),
+            Some("net/fabricmc/fabric-loader/0.17.2/fabric-loader-0.17.2.jar")
+        );
+        assert!(maven_path(&library("net.fabricmc:fabric-loader:../../evil")).is_none());
+        assert!(safe_relative_path("../outside").is_none());
+        assert!(safe_relative_path("/absolute").is_none());
+    }
+
+    #[test]
+    fn maps_minecraft_versions_to_neoforge_lines() {
+        assert_eq!(neoforge_prefix("1.20.1"), "47.1");
+        assert_eq!(neoforge_prefix("1.21.1"), "21.1");
+        assert_eq!(neoforge_prefix("1.21"), "21.0");
+        assert_eq!(neoforge_prefix("26.3"), "26.3");
+    }
+
+    #[test]
+    fn library_identity_ignores_version_but_keeps_classifier() {
+        assert_eq!(
+            library_identity(&library("org.ow2.asm:asm:9.5")),
+            library_identity(&library("org.ow2.asm:asm:9.7"))
+        );
+        assert_ne!(
+            library_identity(&library("org.lwjgl:lwjgl:3.4.3")),
+            library_identity(&library("org.lwjgl:lwjgl:3.4.3:natives-linux"))
+        );
+    }
+
+    #[test]
+    fn fully_installed_requires_jar_and_asset_index() {
+        let game_dir = temp_game_dir("installed");
+        write_version(&game_dir, "26.3", None, Some("26"), true);
+        assert!(is_version_fully_installed(&game_dir, "26.3"));
+
+        fs::remove_file(game_dir.join("versions/26.3/26.3.jar")).unwrap();
+        assert!(!is_version_fully_installed(&game_dir, "26.3"));
+
+        fs::remove_dir_all(&game_dir).ok();
+    }
+
+    #[test]
+    fn fully_installed_uses_base_jar_for_loaders() {
+        let game_dir = temp_game_dir("loader");
+        write_version(&game_dir, "1.20.1", None, Some("5"), true);
+        write_version(
+            &game_dir,
+            "1.20.1-fabric-0.17.2",
+            Some("1.20.1"),
+            None,
+            false,
+        );
+        assert!(is_version_fully_installed(
+            &game_dir,
+            "1.20.1-fabric-0.17.2"
+        ));
+
+        fs::remove_file(game_dir.join("assets/indexes/5.json")).unwrap();
+        assert!(!is_version_fully_installed(
+            &game_dir,
+            "1.20.1-fabric-0.17.2"
+        ));
+
+        fs::remove_dir_all(&game_dir).ok();
+    }
 
     #[test]
     fn parses_version_metadata_without_client_download_paths() {

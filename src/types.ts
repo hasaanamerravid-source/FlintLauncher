@@ -34,7 +34,7 @@ export interface AssetIndex {
 }
 
 export interface Download {
-  path: string;
+  path?: string;
   url: string;
   size: number;
   sha1: string;
@@ -56,8 +56,10 @@ export interface VersionDetail {
   assets?: string;
   downloads?: VersionDownloads;
   arguments?: any;
-  inherits_from?: string;
-  java_version?: { component?: string; major_version?: number };
+  /** Serialized by Rust as `inheritsFrom` when a loader version inherits. */
+  inheritsFrom?: string;
+  /** Serialized by Rust as `javaVersion` (camelCase) for the same reason. */
+  javaVersion?: { component?: string; majorVersion?: number };
 }
 
 export type ProfileType = "microsoft" | "mojang" | "offline";

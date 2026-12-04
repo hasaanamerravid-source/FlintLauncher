@@ -4,30 +4,38 @@ import { Download, Refresh } from "./Icons";
 
 type UpdateStatus = "idle" | "checking" | "available" | "latest" | "updating" | "unsupported" | "error";
 
+// One shared update state for every UpdateButton instance (Settings and
+// What's New), so the two buttons can never disagree.
+const [status, setStatus] = createSignal<UpdateStatus>("idle");
+const [version, setVersion] = createSignal<string | null>(null);
+const [notes, setNotes] = createSignal<string | null>(null);
+const [err, setErr] = createSignal<string | null>(null);
+
 function isDesktop() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
 function UpdateButton() {
-  const [status, setStatus] = createSignal<UpdateStatus>("idle");
-  const [version, setVersion] = createSignal<string | null>(null);
-  const [err, setErr] = createSignal<string | null>(null);
-
   async function check() {
     if (!isDesktop()) {
       setStatus("unsupported");
       return;
     }
     setStatus("checking");
+    setErr(null);
     const result = await checkForUpdates();
     if (result.available) {
       setVersion(result.version ?? null);
+      setNotes(result.notes ?? null);
       setStatus("available");
     } else if (result.error) {
+      setVersion(null);
+      setNotes(null);
       setErr(result.error);
       setStatus("error");
     } else {
       setVersion(null);
+      setNotes(null);
       setStatus("latest");
     }
   }
@@ -81,6 +89,12 @@ function UpdateButton() {
       </button>
       <Show when={status() === "available"}>
         <span class="update-note">A newer launcher build is ready to install.</span>
+      </Show>
+      <Show when={status() === "available" && notes()}>
+        <details class="update-notes">
+          <summary>Release notes</summary>
+          <pre>{notes()}</pre>
+        </details>
       </Show>
       <Show when={status() === "error"}>
         <span class="update-note">{err()}</span>

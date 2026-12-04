@@ -1,6 +1,5 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Hand-written stylesheet. Tailwind was removed because no utility classes
+   were used; keeping its preflight reset fought these rules. */
 
 /* ------------------------------------------------------------------------- */
 /* Fonts                                                                     */
@@ -3828,4 +3827,88 @@ kbd {
   .installation-search {
     flex-basis: 100%;
   }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Accent consistency and missing component styles                           */
+/* ------------------------------------------------------------------------- */
+
+:root {
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, white);
+  --accent-light: color-mix(in srgb, var(--accent) 65%, white);
+}
+
+button.btn--primary,
+.btn--play,
+.play-button {
+  background: var(--accent);
+}
+
+/* These hover rules must outrank the original green ones above. */
+button.btn--primary:hover,
+.btn--play:hover,
+.play-button:hover {
+  background: var(--accent-hover);
+}
+
+.progress-fill {
+  background: linear-gradient(90deg, var(--accent), var(--accent-light));
+}
+
+.status-dot--good,
+.toggle-switch--on .toggle-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+  outline-color: var(--accent-light);
+}
+
+.modal-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.install-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.installation-head-actions {
+  margin-left: auto;
+  text-align: right;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.update-notes {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #b9b2ae;
+}
+
+.update-notes summary {
+  cursor: pointer;
+}
+
+.update-notes pre {
+  margin: 6px 0 0;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.5;
 }
