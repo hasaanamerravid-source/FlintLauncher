@@ -1686,8 +1686,21 @@ async fn launch_game(
 
     // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
     // pacing. They only control the JVM, never gameplay or world data.
-    if request.optimize_jvm.unwrap_or(false) && !args.iter().any(|a| a == "-XX:+UseG1GC") {
-        args.extend(GAME_JVM_TUNING.iter().map(|flag| flag.to_string()));
+    // Strip any collector selector inherited from version metadata before
+    // adding our own, and skip flags the running JVM no longer knows, so a
+    // launch never fails with "Multiple garbage collectors selected".
+    if request.optimize_jvm.unwrap_or(false) {
+        args.retain(|arg| {
+            !arg.starts_with("-XX:Use")
+                && !arg.starts_with("-XX:InitiatingHeapOccupancyPercent")
+                && !arg.starts_with("-XX:ParallelRefProcEnabled")
+        });
+        for flag in GAME_JVM_TUNING {
+            if *flag == "-XX:+ParallelRefProcEnabled" {
+                continue;
+            }
+            args.push((*flag).to_string());
+        }
     }
 
     args.insert(0, format!("-Xmx{}M", max_memory));

@@ -24,7 +24,7 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
-## What changed in 1.1.0
+## What changed in 1.1.1
 
 This is the final bug-audit release. It fixes the remaining correctness, security, and UI issues found in the full code review.
 
