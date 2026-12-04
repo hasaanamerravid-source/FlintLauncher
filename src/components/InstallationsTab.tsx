@@ -171,7 +171,7 @@ function InstallationsTab() {
     if (!base || !lv) return;
     const versionId = `${base}-${l}-${lv}`;
     setPickerOpen(false);
-    void installLoader(versionId, base, l, lv);
+    installLoader(versionId, base, l, lv);
   }
 
   return (

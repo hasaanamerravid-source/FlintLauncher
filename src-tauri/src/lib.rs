@@ -536,6 +536,20 @@ fn safe_library_path(root: &Path, value: &str) -> Option<PathBuf> {
     safe_relative_path(value).map(|relative| root.join(relative))
 }
 
+/// Replace a completed download atomically where the OS supports it. Windows
+/// `rename` already replaces an existing file; only a platform that refuses
+/// needs the remove-then-rename fallback.
+fn finish_download(temp: &Path, dest: &Path) -> Result<(), String> {
+    match fs::rename(temp, dest) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            fs::remove_file(dest).map_err(|e| e.to_string())?;
+            fs::rename(temp, dest).map_err(|e| e.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Offline names follow the vanilla 3-16 character `[A-Za-z0-9_]` rule so the
 /// same name produces the same offline UUID everywhere.
 fn validate_offline_name(name: &str) -> Result<(), String> {
@@ -3098,10 +3112,7 @@ async fn download_file_once(
         }
     }
 
-    if dest.exists() {
-        fs::remove_file(dest).map_err(|e| e.to_string())?;
-    }
-    fs::rename(temp_path, dest).map_err(|e| e.to_string())?;
+    finish_download(temp_path, dest)?;
     Ok(downloaded)
 }
 
@@ -3503,14 +3514,16 @@ async fn install_version(
         }
     }
 
-    if asset_failures > 25 {
-        return Err(format!(
-            "Installation stopped: {} asset files could not be downloaded.",
-            asset_failures
-        ));
-    }
     if download.is_cancelled() {
         return Err(DOWNLOAD_CANCELLED.to_string());
+    }
+    // Every asset in Mojang's index must be present. A partial install would
+    // leave missing sounds or languages while reporting success.
+    if asset_failures > 0 {
+        return Err(format!(
+            "Installation stopped: {} asset file(s) could not be downloaded. Nothing was written as installed; try again.",
+            asset_failures
+        ));
     }
 
     // 7. Pre-1.6 versions read a flat `assets/<name>/...` tree instead of the
@@ -3806,7 +3819,10 @@ async fn search_mods(
         .get(url)
         .header(
             "User-Agent",
-            "FlintLauncher/1.0.6 (github.com/hasaanamerravid-source/FlintLauncher)",
+            format!(
+                "FlintLauncher/{} (github.com/hasaanamerravid-source/FlintLauncher)",
+                env!("CARGO_PKG_VERSION")
+            ),
         )
         .send()
         .await
@@ -3889,7 +3905,10 @@ async fn modrinth_versions_for(
     }
     let text = client
         .get(url)
-        .header("User-Agent", "FlintLauncher/1.0.6")
+        .header(
+            "User-Agent",
+            format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+        )
         .send()
         .await
         .map_err(|e| format!("Could not reach Modrinth: {}", e))?
@@ -4197,7 +4216,10 @@ async fn install_mod(
             let url = format!("https://api.modrinth.com/v2/version/{}", id);
             let text = http
                 .get(url)
-                .header("User-Agent", "FlintLauncher/1.0.6")
+                .header(
+                    "User-Agent",
+                    format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+                )
                 .send()
                 .await
                 .map_err(|e| e.to_string())?

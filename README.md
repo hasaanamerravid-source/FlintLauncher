@@ -24,6 +24,18 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
+## What changed in 1.1.0
+
+This is the final bug-audit release. It fixes the remaining correctness, security, and UI issues found in the full code review.
+
+- **Real mod-loader installs.** Forge and NeoForge installers now run off the UI thread, require a successful base install, receive an official-format profile file, and are moved into the version id the launcher uses. Fabric/Quilt libraries are actually downloaded and placed on the classpath, and all loaders use the same confirmation dialog, progress bar, and Retry flow as vanilla installs.
+- **No more phantom installations.** The version list and `is_version_installed` both verify the version JSON, client jar (including `inheritsFrom` for loaders), and asset index before a version is marked installed. Every asset in the index must download successfully before an install is reported complete.
+- **Security hardening.** Version ids and every library path from remote metadata are validated before they touch disk; offline account names are validated server-side with deterministic offline UUIDs; Mojang's Log4j config is inherited and applied to loader versions.
+- **Download reliability.** Cached files are checked by SHA-1/size, downloads retry with backoff, stalled connections time out, and a completed file replaces its target atomically.
+- **Launch and console fixes.** Loader libraries and Mojang's default JVM arguments merge correctly, library duplicates are resolved in the loader's favour, legacy natives with `${arch}` resolve, client jar comes last on the classpath, and Java-too-old/too-new guidance is clear.
+- **UI and accessibility.** Only the topmost modal responds to Escape/Tab and focus is restored properly; the version picker derives the newest release from Mojang's manifest; loader versions are labelled correctly; the two update buttons share one state and show release notes; the accent colour now applies to hovers, progress, and status; reduced motion follows the OS setting.
+- **Cleanup.** Unused Tailwind, the dead curl installer fallback, and stale dependencies were removed. TypeScript types now match the serialized Rust data.
+
 ## What changed in 1.0.6
 
 - **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page cross-fades between backgrounds and shows last-played time and total playtime for the selected version.

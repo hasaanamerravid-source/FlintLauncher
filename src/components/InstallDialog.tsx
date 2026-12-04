@@ -10,6 +10,7 @@ import {
   installVersionId,
   launchVersion,
   pauseInstall,
+  pendingLoaderInstall,
   resumeInstall,
   startInstall,
   stopInstall,
@@ -28,9 +29,22 @@ function formatBytes(bytes: number): string {
 
 function InstallDialog() {
   const title = () => {
+    const pending = pendingLoaderInstall();
     if (installDone()) return "Installation complete";
+    if (pending) {
+      return installRunning()
+        ? `Installing ${pending.loader} ${pending.loaderVersion}`
+        : `Install ${pending.loader} ${pending.loaderVersion} for ${pending.baseVersion}`;
+    }
     if (installRunning()) return `Installing Minecraft ${installVersionId()}`;
     return `Install Minecraft ${installVersionId()}`;
+  };
+
+  const kindLabel = () => {
+    const pending = pendingLoaderInstall();
+    return pending
+      ? `${pending.loader} ${pending.loaderVersion} for ${pending.baseVersion}`
+      : "Java Edition · vanilla";
   };
 
   const progressWidth = () => `${Math.max(0, Math.min(100, installProgress().percent))}%`;
@@ -44,7 +58,7 @@ function InstallDialog() {
     <Show when={installDialogOpen()}>
       <Modal
         title={title()}
-        subtitle="Minecraft: Java Edition"
+        subtitle={pendingLoaderInstall() ? "Minecraft: Java Edition · mod loader" : "Minecraft: Java Edition"}
         width="480px"
         onClose={closeInstallDialog}
       >
@@ -105,13 +119,14 @@ function InstallDialog() {
                     <img class="install-summary-icon" src={grassIcon} alt="" />
                     <div>
                       <div class="install-summary-version">Minecraft {installVersionId()}</div>
-                      <div class="install-summary-kind">Java Edition · vanilla</div>
+                      <div class="install-summary-kind">{kindLabel()}</div>
                     </div>
                   </div>
 
                   <p class="install-state-text">
-                    This version is not installed yet. FlintLauncher will download the game client,
-                    libraries, and assets directly from Mojang.
+                    {pendingLoaderInstall()
+                      ? "FlintLauncher will install the base game, the loader, and everything they need."
+                      : "This version is not installed yet. FlintLauncher will download the game client, libraries, and assets directly from Mojang."}
                   </p>
 
                   <ul class="install-list">

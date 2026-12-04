@@ -30,7 +30,7 @@ import anniversaryWallpaper from "./assets/images/wallpaper-anniversary.jpg";
 import bundleWallpaper from "./assets/images/wallpaper-bundle.jpg";
 import dungeonsWallpaper from "./assets/images/wallpaper-dungeons.jpg";
 
-export const APP_VERSION = "1.0.6";
+export const APP_VERSION = "1.1.0";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -464,6 +464,37 @@ export const [installBarCollapsed, setInstallBarCollapsed] = createSignal(false)
 export const [installLabel, setInstallLabel] = createSignal("");
 export const [installPaused, setInstallPaused] = createSignal(false);
 
+/** Set when the confirmation dialog is preparing a mod-loader install. Kept
+ * after a failure so Retry routes back to install_loader_version. */
+export interface PendingLoaderInstall {
+  versionId: string;
+  baseVersion: string;
+  loader: string;
+  loaderVersion: string;
+}
+export const [pendingLoaderInstall, setPendingLoaderInstall] =
+  createSignal<PendingLoaderInstall | null>(null);
+
+export function openLoaderInstallDialog(
+  versionId: string,
+  baseVersion: string,
+  loader: string,
+  loaderVersion: string,
+) {
+  if (installRunning()) {
+    showToast("An installation is already running.", "info");
+    return;
+  }
+  setPendingLoaderInstall({ versionId, baseVersion, loader, loaderVersion });
+  setInstallVersionId(versionId);
+  setInstallLabel(`${loader} ${loaderVersion} for ${baseVersion}`);
+  setInstallDialogOpen(true);
+  setInstallDone(false);
+  setInstallError(null);
+  setInstallBarDismissed(true);
+  setInstallProgress(emptyProgress());
+}
+
 function watchProgress() {
   let lastCurrent = 0;
   let lastTime = performance.now();
@@ -534,12 +565,7 @@ export function isInstallCancelled(error: string): boolean {
 
 export function retryInstall() {
   if (installRunning()) return;
-  // Loader installs are retried from the New installation dialog because the
-  // exact loader/version pair is only known there.
-  if (installLabel().includes(" for ")) {
-    showToast("Open New installation and pick the loader again to retry.", "info");
-    return;
-  }
+  // startInstall dispatches to the loader or vanilla command as needed.
   void startInstall();
 }
 
@@ -594,6 +620,7 @@ export function openInstallDialog(versionId?: string) {
     showToast("An installation is already running.", "info");
     return;
   }
+  setPendingLoaderInstall(null);
   setInstallVersionId(versionId || selectedVersion());
   setInstallLabel(`Minecraft ${versionId || selectedVersion()}`);
   setInstallDialogOpen(true);
@@ -613,13 +640,17 @@ export async function startInstall() {
   const versionId = installVersionId();
   if (!versionId || installRunning()) return;
 
+  const pending = pendingLoaderInstall();
+  const label = pending
+    ? `${pending.loader} ${pending.loaderVersion} for ${pending.baseVersion}`
+    : `Minecraft ${versionId}`;
   setInstallRunning(true);
   setInstallDone(false);
   setInstallError(null);
   setInstallBarDismissed(false);
   setInstallBarCollapsed(false);
   setInstallPaused(false);
-  setInstallLabel(`Minecraft ${versionId}`);
+  setInstallLabel(label);
   setInstallSpeed(0);
   setInstallEta(null);
   // The confirmation window closes right away; the download continues in the
@@ -639,14 +670,27 @@ export async function startInstall() {
     unlisten = await listen<InstallProgress>("install-progress", (event) => {
       onProgress(event.payload);
     });
-    await invoke<string>("install_version", { version_id: versionId });
+    if (pending) {
+      await invoke<string>("install_loader_version", {
+        version_id: pending.versionId,
+        base_version: pending.baseVersion,
+        loader_type: pending.loader,
+        loader_version: pending.loaderVersion,
+      });
+    } else {
+      await invoke<string>("install_version", { version_id: versionId });
+    }
     setSelectedVersion(versionId);
     setInstallDone(true);
     setInstallSpeed(0);
     setInstallEta(null);
+    setPendingLoaderInstall(null);
     await refreshInstalledVersions();
     await refreshSelectedInstalled();
-    showToast(`Minecraft ${versionId} is installed.`, "success");
+    showToast(
+      pending ? `${pending.loader} ${pending.loaderVersion} is installed.` : `Minecraft ${versionId} is installed.`,
+      "success",
+    );
   } catch (e) {
     const details = String(e);
     if (isInstallCancelled(details)) {
@@ -1196,62 +1240,15 @@ export async function fetchLoaderVersions(loader: string, gameVersion: string) {
   }
 }
 
-export async function installLoader(
+/** Loader installs now go through the same confirmation dialog as vanilla
+ * installs, so errors are visible and Retry calls the correct backend command. */
+export function installLoader(
   versionId: string,
   baseVersion: string,
   loader: string,
   loaderVersion: string,
 ) {
-  if (installRunning()) return;
-  setInstallVersionId(versionId);
-  setInstallDialogOpen(false);
-  setInstallDone(false);
-  setInstallError(null);
-  setInstallProgress(emptyProgress());
-  setInstallRunning(true);
-  setInstallBarDismissed(false);
-  setInstallBarCollapsed(false);
-  setInstallLabel(`${loader} ${loaderVersion} for ${baseVersion}`);
-  setInstallSpeed(0);
-  setInstallEta(null);
-
-  let unlisten: UnlistenFn | undefined;
-  try {
-    const onProgress = watchProgress();
-    unlisten = await listen<InstallProgress>("install-progress", (event) => {
-      onProgress(event.payload);
-    });
-    await invoke<string>("install_loader_version", {
-      version_id: versionId,
-      base_version: baseVersion,
-      loader_type: loader,
-      loader_version: loaderVersion,
-    });
-    setSelectedVersion(versionId);
-    setInstallDone(true);
-    setInstallSpeed(0);
-    setInstallEta(null);
-    await refreshInstalledVersions();
-    await refreshSelectedInstalled();
-    showToast(`${loader} ${loaderVersion} is installed.`, "success");
-  } catch (e) {
-    const details = String(e);
-    if (isInstallCancelled(details)) {
-      setInstallDone(false);
-      setInstallError(null);
-      setInstallProgress(emptyProgress());
-      setInstallBarDismissed(true);
-      showToast("Download stopped. Files already downloaded will be reused next time.", "info");
-    } else {
-      setInstallError({ summary: explainInstallError(details), details });
-    }
-    setInstallSpeed(0);
-    setInstallEta(null);
-  } finally {
-    setInstallRunning(false);
-    setInstallPaused(false);
-    unlisten?.();
-  }
+  openLoaderInstallDialog(versionId, baseVersion, loader, loaderVersion);
 }
 
 export async function fetchVersionManifest() {
