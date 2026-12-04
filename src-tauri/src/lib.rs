@@ -1684,17 +1684,19 @@ async fn launch_game(
         "Log4Shell protection enabled: Log4j JNDI lookups are disabled.",
     );
 
+    // Strip inherited collector selectors and deprecated flags from the
+    // version metadata before anything else adds JVM options. Modern JVMs treat
+    // two selectors as fatal ("Multiple garbage collectors selected"), and the
+    // deprecated flags only warn or misbehave.
+    args.retain(|arg| {
+        !arg.starts_with("-XX:Use")
+            && !arg.starts_with("-XX:InitiatingHeapOccupancyPercent")
+            && !arg.starts_with("-XX:ParallelRefProcEnabled")
+    });
+
     // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
     // pacing. They only control the JVM, never gameplay or world data.
-    // Strip any collector selector inherited from version metadata before
-    // adding our own, and skip flags the running JVM no longer knows, so a
-    // launch never fails with "Multiple garbage collectors selected".
     if request.optimize_jvm.unwrap_or(false) {
-        args.retain(|arg| {
-            !arg.starts_with("-XX:Use")
-                && !arg.starts_with("-XX:InitiatingHeapOccupancyPercent")
-                && !arg.starts_with("-XX:ParallelRefProcEnabled")
-        });
         for flag in GAME_JVM_TUNING {
             if *flag == "-XX:+ParallelRefProcEnabled" {
                 continue;
