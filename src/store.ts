@@ -30,7 +30,7 @@ import anniversaryWallpaper from "./assets/images/wallpaper-anniversary.jpg";
 import bundleWallpaper from "./assets/images/wallpaper-bundle.jpg";
 import dungeonsWallpaper from "./assets/images/wallpaper-dungeons.jpg";
 
-export const APP_VERSION = "1.1.1";
+export const APP_VERSION = "1.1.2";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
