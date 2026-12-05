@@ -8,7 +8,7 @@ import {
 } from "../store";
 import type { Profile } from "../types";
 import { Check, Close, Plus, Trash } from "./Icons";
-import Modal from "./Modal";
+import Modal, { hasOpenModal } from "./Modal";
 import steve from "../assets/images/steve.png";
 
 interface AccountMenuProps {
@@ -25,8 +25,10 @@ function AccountMenu(props: AccountMenuProps) {
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // The delete confirmation handles its own Escape key.
-      if (event.key === "Escape" && props.open && !pendingDelete()) props.onClose();
+      // The delete confirmation handles its own Escape key, and an open modal
+      // owns Escape so the menu cannot close behind it.
+      if (event.key === "Escape" && props.open && !pendingDelete() && !hasOpenModal())
+        props.onClose();
     };
     document.addEventListener("keydown", onKeyDown);
     onCleanup(() => document.removeEventListener("keydown", onKeyDown));

@@ -1,4 +1,4 @@
-import type { NewsArticle } from "../data/news";
+import type { NewsArticle } from "../types";
 import { ArrowRight } from "./Icons";
 
 interface NewsCardProps {

@@ -1,7 +1,8 @@
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
 import {
   checkingInstall,
   consoleOpen,
+  fetchNews,
   formatLastPlayed,
   formatPlaytime,
   gameRunning,
@@ -18,7 +19,7 @@ import {
   showNews,
   wallpaperSrc,
 } from "../store";
-import { NEWS_ARTICLES, type NewsArticle } from "../data/news";
+import type { NewsArticle, NewsEntry } from "../types";
 import javaEditionLogo from "../assets/images/java-edition.svg";
 import NewsCard from "./NewsCard";
 import PlayButton from "./PlayButton";
@@ -28,6 +29,29 @@ import { ExternalLink, Folder, Terminal } from "./Icons";
 
 function PlayTab() {
   const [article, setArticle] = createSignal<NewsArticle | null>(null);
+  const [news, setNews] = createSignal<NewsArticle[]>([]);
+
+  function toArticle(entry: NewsEntry): NewsArticle {
+    const paragraphs = entry.text
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return {
+      id: entry.id,
+      title: entry.title,
+      teaser: entry.text,
+      image: entry.imageUrl,
+      url: entry.url,
+      body: paragraphs.length > 0 ? paragraphs : ["Read the full story on minecraft.net."],
+    };
+  }
+
+  onMount(() => {
+    // Real Java Edition news from Mojang, cached on disk for offline use.
+    void fetchNews().then((entries) => {
+      setNews(entries.slice(0, 6).map(toArticle));
+    });
+  });
 
   return (
     <section class="play-page">
@@ -111,9 +135,9 @@ function PlayTab() {
         </div>
       </div>
 
-      <Show when={showNews()}>
+      <Show when={showNews() && news().length > 0}>
         <div class="news-strip">
-          <For each={NEWS_ARTICLES}>
+          <For each={news()}>
             {(newsArticle) => <NewsCard article={newsArticle} onOpen={setArticle} />}
           </For>
         </div>

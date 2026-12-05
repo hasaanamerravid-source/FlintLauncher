@@ -155,6 +155,16 @@ export function ExternalLink(props: IconProps) {
   );
 }
 
+export function Search(props: IconProps) {
+  return base(
+    props,
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20 20l-3.5-3.5" />
+    </>,
+  );
+}
+
 export function JavaCup(props: IconProps) {
   return base(
     props,

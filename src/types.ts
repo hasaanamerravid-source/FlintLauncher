@@ -122,10 +122,57 @@ export interface InstallProgress {
   percent: number;
 }
 
+export interface PatchNote {
+  id: string;
+  title: string;
+  version: string;
+  type: string;
+  date: string;
+  shortText: string;
+  imageUrl: string;
+  url: string;
+}
+
+export interface ModHit {
+  source: string;
+  id: string;
+  name: string;
+  description: string;
+  icon_url?: string | null;
+  downloads: number;
+  author: string;
+  categories: string[];
+}
+
+export interface ModEntry {
+  file_name: string;
+  name: string;
+  size: number;
+  enabled: boolean;
+}
+
+export interface NewsEntry {
+  id: string;
+  title: string;
+  text: string;
+  date: string;
+  imageUrl: string;
+  url: string;
+}
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  teaser: string;
+  image: string;
+  url: string;
+  body: string[];
+}
+
 export type Tab =
   | "play"
   | "installations"
-  | "realms"
+  | "mods"
   | "skins"
   | "patch-notes"
   | "settings"

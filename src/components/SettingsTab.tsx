@@ -8,6 +8,7 @@ import {
   accentColor,
   checkJava,
   consoleOpen,
+  curseforgeApiKey,
   customResolution,
   gameDir,
   javaInstalled,
@@ -34,6 +35,7 @@ import {
   systemMemoryMb,
   updateAccentColor,
   updateCustomResolution,
+  updateCurseforgeApiKey,
   updateOptimizeJvm,
   updateReduceMotion,
   updateResolution,
@@ -59,6 +61,7 @@ function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
   const [widthInput, setWidthInput] = createSignal(String(resolutionWidth()));
   const [heightInput, setHeightInput] = createSignal(String(resolutionHeight()));
+  const [apiKeyInput, setApiKeyInput] = createSignal(curseforgeApiKey());
 
   createEffect(() => {
     setDirInput(gameDir());
@@ -67,6 +70,10 @@ function SettingsTab() {
   createEffect(() => {
     setWidthInput(String(resolutionWidth()));
     setHeightInput(String(resolutionHeight()));
+  });
+
+  createEffect(() => {
+    setApiKeyInput(curseforgeApiKey());
   });
 
   const memoryLabel = () => {
@@ -354,8 +361,10 @@ function SettingsTab() {
           <div class="status-copy">
             <strong>Log4Shell protection</strong>
             <span>
-              Every launch disables Log4j JNDI lookups, protecting older versions (1.7–1.18.1) from
-              CVE-2021-44228. Modern versions ignore the flags.
+              We add <code>-Dlog4j2.formatMsgNoLookups=true</code>, disable JNDI lookups, and apply
+              Mojang's hardened Log4j config where a version provides one. On very old versions
+              (Log4j 2.0-beta9, e.g. 1.7–1.12) that flag isn't available; protection there relies on
+              the bundled logging config.
             </span>
           </div>
           <span class="security-badge">ENABLED</span>
@@ -454,6 +463,44 @@ function SettingsTab() {
             )}
           </For>
         </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="settings-section-head">
+          <h2>Mods</h2>
+          <p>Modrinth works without an account. CurseForge search needs a free API key.</p>
+        </div>
+        <div class="settings-inline">
+          <input
+            class="text-input"
+            type="password"
+            placeholder="CurseForge API key (optional)"
+            value={apiKeyInput()}
+            onInput={(event) => setApiKeyInput(event.currentTarget.value)}
+          />
+          <button
+            type="button"
+            class="btn btn--small"
+            onClick={() => {
+              updateCurseforgeApiKey(apiKeyInput());
+              showToast(apiKeyInput().trim() ? "CurseForge key saved." : "CurseForge key cleared.", "success");
+            }}
+          >
+            Save key
+          </button>
+          <button
+            type="button"
+            class="btn btn--small btn--ghost"
+            onClick={() => openExternal("https://console.curseforge.com/")}
+          >
+            Get a key
+            <ExternalLink size={13} />
+          </button>
+        </div>
+        <p class="field-hint">
+          The key is stored locally in this launcher's settings. Mods are installed into the game's
+          shared <code>mods</code> folder.
+        </p>
       </section>
 
       <section class="settings-section">

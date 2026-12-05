@@ -25,7 +25,7 @@ import Sidebar from "./components/Sidebar";
 import JavaTabs from "./components/JavaTabs";
 import PlayTab from "./components/PlayTab";
 import InstallationsTab from "./components/InstallationsTab";
-import RealmsTab from "./components/RealmsTab";
+import ModsTab from "./components/ModsTab";
 import SkinsTab from "./components/SkinsTab";
 import PatchNotesTab from "./components/PatchNotesTab";
 import SettingsTab from "./components/SettingsTab";
@@ -35,9 +35,10 @@ import DownloadBar from "./components/DownloadBar";
 import GameConsole from "./components/GameConsole";
 import Toast from "./components/Toast";
 import { Close, Info } from "./components/Icons";
+import { hasOpenModal } from "./components/Modal";
 import "./App.css";
 
-const TAB_ORDER: Tab[] = ["play", "installations", "realms", "skins", "patch-notes"];
+const TAB_ORDER: Tab[] = ["play", "installations", "mods", "skins", "patch-notes"];
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -67,6 +68,8 @@ function App() {
     preloadWallpaper(wallpaper());
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // A dialog owns the keyboard while it is open (Enter, Escape, Tab).
+      if (hasOpenModal()) return;
       const modifier = event.ctrlKey || event.metaKey;
       if (event.key === "Escape") {
         if (consoleOpen()) {
@@ -156,8 +159,8 @@ function App() {
                 <Match when={currentTab() === "installations"}>
                   <InstallationsTab />
                 </Match>
-                <Match when={currentTab() === "realms"}>
-                  <RealmsTab />
+                <Match when={currentTab() === "mods"}>
+                  <ModsTab />
                 </Match>
                 <Match when={currentTab() === "skins"}>
                   <SkinsTab />

@@ -204,15 +204,26 @@ pub struct InstallProgress {
 pub struct Profile {
     pub id: String,
     pub name: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", default = "default_profile_type")]
     pub type_field: String, // "microsoft" | "mojang" | "offline"
+    #[serde(default)]
     pub access_token: Option<String>,
+    #[serde(default)]
     pub username: Option<String>,
+    #[serde(default)]
     pub uuid: Option<String>,
+    #[serde(default)]
     pub version: String,
+    #[serde(default)]
     pub last_played: Option<String>,
+    #[serde(default)]
     pub avatar: Option<String>,
+    #[serde(default)]
     pub default: bool,
+}
+
+fn default_profile_type() -> String {
+    "offline".to_string()
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -496,15 +507,25 @@ fn profiles_path(game_dir: &Path) -> PathBuf {
 /// Version ids become folder names. Reject separators, parent traversal,
 /// drive prefixes and empty/oversized values before anything touches disk.
 fn valid_version_id(value: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
     let trimmed = value.trim();
-    !trimmed.is_empty()
-        && trimmed == value
-        && trimmed.len() <= 128
-        && !trimmed.contains("..")
-        && !trimmed.contains('/')
-        && !trimmed.contains('\\')
-        && !trimmed.contains(':')
-        && !Path::new(trimmed).is_absolute()
+    if trimmed.is_empty()
+        || trimmed != value
+        || trimmed.len() > 128
+        || trimmed == "."
+        || trimmed.ends_with('.')
+        || trimmed.ends_with(' ')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+    {
+        return false;
+    }
+    let stem = trimmed.split('.').next().unwrap_or(trimmed);
+    !RESERVED.iter().any(|name| name.eq_ignore_ascii_case(stem))
 }
 
 /// Turn a path from remote metadata into a relative path that can be joined
@@ -818,7 +839,9 @@ async fn fetch_neoforge_versions(
     // the wrong Minecraft version produces a broken install. The UI disables
     // Install when the list is empty.
     let start = filtered.len().saturating_sub(5);
-    Ok(filtered[start..].to_vec())
+    // Return newest-first so every loader has the same order and the UI can
+    // default to the newest version without per-loader special cases.
+    Ok(filtered[start..].iter().rev().cloned().collect())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1113,6 +1136,250 @@ async fn install_loader_version(
     }
 }
 
+/// A single real Minecraft Java patch note from Mojang's launcher content feed.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct PatchNote {
+    pub id: String,
+    pub title: String,
+    pub version: String,
+    #[serde(rename = "type")]
+    pub type_field: String,
+    pub date: String,
+    #[serde(rename = "shortText")]
+    pub short_text: String,
+    #[serde(rename = "imageUrl", default)]
+    pub image_url: String,
+    pub url: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_patch_notes(
+    state: tauri::State<'_, Arc<AppState>>,
+) -> Result<Vec<PatchNote>, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let cache_dir = game_dir.join("flint_cache");
+    let cache_path = cache_dir.join("patch_notes.json");
+
+    let fetched = async {
+        let text = state
+            .http
+            .get("https://launchercontent.mojang.com/v2/javaPatchNotes.json")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut notes = Vec::new();
+        if let Some(entries) = parsed.get("entries").and_then(|value| value.as_array()) {
+            for entry in entries {
+                let id = entry
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                let image = entry
+                    .get("image")
+                    .and_then(|value| value.get("url"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let image_url = if image.starts_with('/') {
+                    format!("https://launchercontent.mojang.com{}", image)
+                } else {
+                    image.to_string()
+                };
+                notes.push(PatchNote {
+                    id,
+                    title: entry
+                        .get("title")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("Minecraft")
+                        .to_string(),
+                    version: entry
+                        .get("version")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    type_field: entry
+                        .get("type")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("release")
+                        .to_string(),
+                    date: entry
+                        .get("date")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    short_text: entry
+                        .get("shortText")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .replace("\r\n", "\n")
+                        .trim()
+                        .to_string(),
+                    image_url,
+                    url: "https://www.minecraft.net/en-us/news".to_string(),
+                });
+            }
+        }
+        Ok::<Vec<PatchNote>, String>(notes)
+    }
+    .await;
+
+    match fetched {
+        Ok(notes) if !notes.is_empty() => {
+            // Keep a real snapshot so the tab still works offline. Never
+            // fabricate entries when the network is unavailable.
+            if let Ok(json) = serde_json::to_string_pretty(&notes) {
+                let _ = fs::create_dir_all(&cache_dir);
+                let tmp = cache_path.with_extension("json.tmp");
+                if fs::write(&tmp, json).is_ok() {
+                    let _ = fs::rename(&tmp, &cache_path);
+                }
+            }
+            Ok(notes)
+        }
+        Ok(_) => Err("Mojang's patch note feed is empty.".to_string()),
+        Err(error) => {
+            if let Ok(text) = fs::read_to_string(&cache_path) {
+                if let Ok(notes) = serde_json::from_str::<Vec<PatchNote>>(&text) {
+                    return Ok(notes);
+                }
+            }
+            Err(format!(
+                "Could not load patch notes and no offline copy is saved yet: {}",
+                error
+            ))
+        }
+    }
+}
+
+/// One real Java Edition news entry from Mojang's launcher content feed.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct NewsEntry {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub date: String,
+    #[serde(rename = "imageUrl", default)]
+    pub image_url: String,
+    pub url: String,
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn fetch_news(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<NewsEntry>, String> {
+    let game_dir = state.game_dir.read().await.clone();
+    let cache_dir = game_dir.join("flint_cache");
+    let cache_path = cache_dir.join("news.json");
+
+    let fetched = async {
+        let text = state
+            .http
+            .get("https://launchercontent.mojang.com/v2/news.json")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let mut entries = Vec::new();
+        if let Some(items) = parsed.get("entries").and_then(|value| value.as_array()) {
+            for item in items {
+                // Only Java Edition news. The feed also carries Bedrock,
+                // Dungeons, Legends, and movie entries this launcher does not
+                // support.
+                let is_java = item
+                    .get("newsType")
+                    .and_then(|value| value.as_array())
+                    .map(|types| types.iter().any(|kind| kind.as_str() == Some("Java")))
+                    .unwrap_or(false);
+                if !is_java {
+                    continue;
+                }
+                let id = item
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                if id.is_empty() {
+                    continue;
+                }
+                let image = item
+                    .get("newsPageImage")
+                    .and_then(|value| value.get("url"))
+                    .or_else(|| item.get("playPageImage").and_then(|value| value.get("url")))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or_default();
+                let image_url = if image.starts_with('/') {
+                    format!("https://launchercontent.mojang.com{}", image)
+                } else {
+                    image.to_string()
+                };
+                entries.push(NewsEntry {
+                    id,
+                    title: item
+                        .get("title")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("Minecraft news")
+                        .to_string(),
+                    text: item
+                        .get("text")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    date: item
+                        .get("date")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or_default()
+                        .to_string(),
+                    image_url,
+                    url: item
+                        .get("readMoreLink")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("https://www.minecraft.net/en-us/news")
+                        .to_string(),
+                });
+            }
+        }
+        Ok::<Vec<NewsEntry>, String>(entries)
+    }
+    .await;
+
+    match fetched {
+        Ok(entries) if !entries.is_empty() => {
+            if let Ok(json) = serde_json::to_string_pretty(&entries) {
+                let _ = fs::create_dir_all(&cache_dir);
+                let tmp = cache_path.with_extension("json.tmp");
+                if fs::write(&tmp, json).is_ok() {
+                    let _ = fs::rename(&tmp, &cache_path);
+                }
+            }
+            Ok(entries)
+        }
+        Ok(_) => Err("Mojang's news feed returned no Java Edition entries.".to_string()),
+        Err(error) => {
+            if let Ok(text) = fs::read_to_string(&cache_path) {
+                if let Ok(entries) = serde_json::from_str::<Vec<NewsEntry>>(&text) {
+                    return Ok(entries);
+                }
+            }
+            Err(format!(
+                "Could not load Minecraft news and no offline copy is saved yet: {}",
+                error
+            ))
+        }
+    }
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Version>, String> {
     // Local-only: scan the versions folder. Never touches the network, so merely
@@ -1161,13 +1428,17 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
         }
     }
     out.sort_by(|a, b| {
-        if !a.release_time.is_empty() && !b.release_time.is_empty() {
-            b.release_time.cmp(&a.release_time)
-        } else {
-            // Fall back to a numeric version sort for folders without a
-            // release timestamp (for example freshly installed custom IDs).
-            compare_versions(&b.id, &a.id)
-        }
+        // Total-order key: entries with a timestamp first, then newest first,
+        // then numeric version, then the raw id as a deterministic tie-break.
+        // Mixing timestamped and timestamp-free entries in one comparator can
+        // produce cycles (and a panic in Rust's sort), so this never branches
+        // on which fields happen to be present.
+        a.release_time
+            .is_empty()
+            .cmp(&b.release_time.is_empty())
+            .then_with(|| b.release_time.cmp(&a.release_time))
+            .then_with(|| compare_versions(&b.id, &a.id))
+            .then_with(|| b.id.cmp(&a.id))
     });
     Ok(out)
 }
@@ -1229,6 +1500,11 @@ fn is_version_fully_installed(game_dir: &Path, version_id: &str) -> bool {
     if !jar_path.exists() {
         return false;
     }
+    // A zero-byte or truncated jar would fail to load; treat it as not
+    // installed so Repair can redownload it.
+    if jar_path.metadata().map(|meta| meta.len()).unwrap_or(0) == 0 {
+        return false;
+    }
     if let Some(index_id) = asset_index_id {
         let idx = assets_dir(game_dir)
             .join("indexes")
@@ -1272,6 +1548,16 @@ async fn get_version_detail(
     serde_json::from_str(&raw).map_err(|e| format!("Invalid version metadata: {}", e))
 }
 
+/// UUID v3 using Java's `UUID.nameUUIDFromBytes("OfflinePlayer:<name>")`.
+/// The `uuid` crate's `new_v3` hashes namespace bytes plus the name, which is
+/// not what vanilla servers use and gives the player a different identity.
+fn offline_uuid_for(name: &str) -> String {
+    let mut hash = md5::compute(format!("OfflinePlayer:{}", name)).0;
+    hash[6] = (hash[6] & 0x0f) | 0x30; // version 3
+    hash[8] = (hash[8] & 0x3f) | 0x80; // RFC 4122 variant
+    Uuid::from_bytes(hash).to_string()
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Profile>, String> {
     let dir = state.game_dir.read().await;
@@ -1281,8 +1567,44 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
         return Ok(Vec::new());
     }
     let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-    let profiles: Vec<Profile> =
-        serde_json::from_str(&text).map_err(|e| format!("Could not parse accounts file: {}", e))?;
+    let mut profiles: Vec<Profile> = match serde_json::from_str(&text) {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            let backup = path.with_file_name(format!("flint_accounts.corrupt-{}.json", stamp));
+            let _ = fs::copy(&path, &backup);
+            return Err(format!(
+                "Could not read the accounts file ({}). A backup was saved to {}. Fix or remove the file, then restart.",
+                error,
+                backup.display()
+            ));
+        }
+    };
+
+    // Older builds used a non-vanilla UUID scheme. Repair it in place so an
+    // offline player keeps the same identity everywhere.
+    let mut repaired = false;
+    for profile in &mut profiles {
+        if profile.type_field == "offline" {
+            let correct = offline_uuid_for(profile.username.as_deref().unwrap_or(&profile.name));
+            if profile.uuid.as_deref() != Some(correct.as_str()) {
+                profile.uuid = Some(correct);
+                repaired = true;
+            }
+        }
+    }
+    if repaired {
+        if let Ok(json) = serde_json::to_string_pretty(&profiles) {
+            let tmp = path.with_extension("json.tmp");
+            if fs::write(&tmp, json).is_ok() && fs::rename(&tmp, &path).is_ok() {
+                let mut stored = state.profiles.write().await;
+                *stored = profiles.clone();
+            }
+        }
+    }
     Ok(profiles)
 }
 
@@ -1293,6 +1615,26 @@ async fn save_profiles(
 ) -> Result<(), String> {
     let dir = state.game_dir.read().await;
     let path = profiles_path(&dir);
+    // Never overwrite an accounts file we can't read. A corrupt file is backed
+    // up and the write is refused rather than silently dropping every account.
+    if path.exists() {
+        match fs::read_to_string(&path) {
+            Ok(text) if serde_json::from_str::<Vec<Profile>>(&text).is_err() => {
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_secs())
+                    .unwrap_or(0);
+                let backup = path.with_file_name(format!("flint_accounts.corrupt-{}.json", stamp));
+                let _ = fs::copy(&path, &backup);
+                return Err(format!(
+                    "The accounts file is unreadable; it was backed up to {}. Not overwriting it.",
+                    backup.display()
+                ));
+            }
+            Err(error) => return Err(error.to_string()),
+            _ => {}
+        }
+    }
     let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
     drop(dir);
     // Atomic write: temp file then rename.
@@ -1311,7 +1653,12 @@ async fn create_offline_profile(
     version: String,
 ) -> Result<Profile, String> {
     validate_offline_name(&name)?;
-    let mut profiles = list_profiles(state.clone()).await.unwrap_or_default();
+    let mut profiles = list_profiles(state.clone()).await.map_err(|error| {
+        format!(
+            "Could not read the existing accounts file, so a new account was not created: {}",
+            error
+        )
+    })?;
     if profiles
         .iter()
         .any(|profile| profile.name.eq_ignore_ascii_case(&name))
@@ -1319,9 +1666,7 @@ async fn create_offline_profile(
         return Err("An account with that name already exists.".to_string());
     }
     let id = Uuid::new_v4().to_string();
-    // Offline UUID per Minecraft's scheme: UUID.nameUUIDFromBytes("OfflinePlayer:<name>")
-    let offline_uuid =
-        Uuid::new_v3(&Uuid::nil(), format!("OfflinePlayer:{}", name).as_bytes()).to_string();
+    let offline_uuid = offline_uuid_for(&name);
     let profile = Profile {
         id,
         name: name.clone(),
@@ -1528,13 +1873,26 @@ async fn launch_game(
     }
 
     let native_subdirs = jvm_uses_native_subdirs(&detail);
-    // Skip extraction if the natives folder is already populated, so a
-    // second launch can't fail by overwriting a loaded DLL on Windows.
-    let natives_present = natives_dir
-        .read_dir()
-        .map(|mut entries| entries.next().is_some())
+    // A marker of the exact native jars this version needs. An empty or
+    // half-written folder must never be treated as complete: a failed earlier
+    // extraction would otherwise be skipped forever and crash the game with a
+    // missing native. Re-extract whenever the set of jars changes too.
+    let mut native_signature = String::new();
+    for (jar, category) in &native_jars {
+        native_signature.push_str(&jar.to_string_lossy());
+        native_signature.push('\0');
+        native_signature.push_str(category);
+        native_signature.push('\n');
+    }
+    let marker_path = natives_dir.join(".flint-natives");
+    let natives_current = fs::read_to_string(&marker_path)
+        .map(|saved| saved == native_signature)
         .unwrap_or(false);
-    if !natives_present {
+    if !natives_current {
+        if natives_dir.exists() {
+            let _ = fs::remove_dir_all(&natives_dir);
+        }
+        fs::create_dir_all(&natives_dir).map_err(|e| e.to_string())?;
         for (jar, category) in &native_jars {
             let destination = if native_subdirs && !category.is_empty() {
                 natives_dir.join(category)
@@ -1543,6 +1901,7 @@ async fn launch_game(
             };
             extract_natives(jar, &destination)?;
         }
+        fs::write(&marker_path, &native_signature).map_err(|e| e.to_string())?;
     }
 
     let separator = if cfg!(target_os = "windows") {
@@ -1937,22 +2296,37 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     log: Arc<std::sync::Mutex<Option<fs::File>>>,
 ) {
     std::thread::spawn(move || {
-        let buffered = BufReader::new(reader);
-        for line in buffered.lines().map_while(Result::ok) {
-            if let Ok(mut guard) = log.lock() {
-                if let Some(file) = guard.as_mut() {
-                    let _ = writeln!(file, "{}", line);
-                    let _ = file.flush();
+        let mut buffered = BufReader::new(reader);
+        let mut raw = Vec::new();
+        // Read raw bytes and decode lossily. `lines()` stops for good at the
+        // first invalid UTF-8 sequence (common on Windows with legacy code
+        // pages), which silently killed the console and the log file.
+        loop {
+            raw.clear();
+            match buffered.read_until(b'\n', &mut raw) {
+                Ok(0) => break,
+                Ok(_) => {
+                    while matches!(raw.last(), Some(b'\n') | Some(b'\r')) {
+                        raw.pop();
+                    }
+                    let line = String::from_utf8_lossy(&raw).to_string();
+                    if let Ok(mut guard) = log.lock() {
+                        if let Some(file) = guard.as_mut() {
+                            let _ = writeln!(file, "{}", line);
+                            let _ = file.flush();
+                        }
+                    }
+                    let _ = app.emit(
+                        "game-log",
+                        serde_json::json!({
+                            "version_id": version_id,
+                            "stream": stream,
+                            "line": line,
+                        }),
+                    );
                 }
+                Err(_) => break,
             }
-            let _ = app.emit(
-                "game-log",
-                serde_json::json!({
-                    "version_id": version_id,
-                    "stream": stream,
-                    "line": line,
-                }),
-            );
         }
     });
 }
@@ -1984,24 +2358,95 @@ fn java_major_version(output: &str) -> Option<u32> {
 }
 
 fn java_binary() -> PathBuf {
+    let file = if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    };
+
     if let Ok(home) = std::env::var("JAVA_HOME") {
         if !home.trim().is_empty() {
-            let file = if cfg!(target_os = "windows") {
-                "java.exe"
-            } else {
-                "java"
-            };
             let candidate = Path::new(&home).join("bin").join(file);
             if candidate.exists() {
                 return candidate;
             }
         }
     }
-    PathBuf::from(if cfg!(target_os = "windows") {
-        "java.exe"
-    } else {
-        "java"
-    })
+
+    // A GUI app on macOS/Linux often does not inherit the shell PATH, so try
+    // the platform's registry of installed JDKs before giving up. Keep PATH
+    // first when it works, because the user may have selected a version there.
+    let path_candidate = PathBuf::from(file);
+    if Command::new(&path_candidate)
+        .arg("-version")
+        .output()
+        .is_ok()
+    {
+        // Resolve to a concrete path so Settings can show/copy the real
+        // binary instead of a bare "java".
+        let which_cmd = if cfg!(target_os = "windows") {
+            "where"
+        } else {
+            "which"
+        };
+        if let Ok(output) = Command::new(which_cmd).arg(file).output() {
+            if let Some(first) = String::from_utf8_lossy(&output.stdout).lines().next() {
+                let resolved = first.trim();
+                if !resolved.is_empty() {
+                    return PathBuf::from(resolved);
+                }
+            }
+        }
+        return path_candidate;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(output) = Command::new("/usr/libexec/java_home").output() {
+            let home = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !home.is_empty() {
+                let candidate = Path::new(&home).join("bin").join(file);
+                if candidate.exists() {
+                    return candidate;
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        for base in ["/usr/lib/jvm", "/usr/java", "/opt/java", "/opt/jdk"] {
+            if let Ok(entries) = fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("bin").join(file);
+                    if candidate.exists() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        for base in [
+            r"C:\Program Files\Eclipse Adoptium",
+            r"C:\Program Files\Java",
+            r"C:\Program Files\Microsoft",
+            r"C:\Program Files\Amazon Corretto",
+        ] {
+            if let Ok(entries) = fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path().join("bin").join(file);
+                    if candidate.exists() {
+                        return candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    path_candidate
 }
 
 fn detect_java_major() -> Option<u32> {
@@ -3002,7 +3447,8 @@ async fn download_file_once(
         }
     }
 
-    let complete_partial = resume_from > 0 && expected_size.is_some_and(|size| resume_from == size);
+    let mut complete_partial =
+        resume_from > 0 && expected_size.is_some_and(|size| resume_from == size);
     let mut response = if complete_partial {
         None
     } else {
@@ -3010,14 +3456,23 @@ async fn download_file_once(
         if resume_from > 0 {
             request = request.header(reqwest::header::RANGE, format!("bytes={}-", resume_from));
         }
-        Some(
-            request
-                .send()
-                .await
-                .map_err(|e| format!("Download failed for {}: {}", url, e))?
-                .error_for_status()
-                .map_err(|e| format!("Download failed for {}: {}", url, e))?,
-        )
+        let response = request
+            .send()
+            .await
+            .map_err(|e| format!("Download failed for {}: {}", url, e))?;
+        // A 416 means the server has nothing past our offset, so the existing
+        // .part already holds the whole file. Without this the retry loop keeps
+        // sending the same unsatisfiable Range request and never finishes.
+        if response.status() == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && resume_from > 0 {
+            complete_partial = true;
+            None
+        } else {
+            Some(
+                response
+                    .error_for_status()
+                    .map_err(|e| format!("Download failed for {}: {}", url, e))?,
+            )
+        }
     };
 
     let mut output = if complete_partial {
@@ -3081,15 +3536,17 @@ async fn download_file_once(
             ));
         }
         if let Some(progress) = progress {
-            // Throttle events so a fast disk does not flood the UI.
+            // Always count the bytes so the bar stays proportional; only the
+            // UI event is throttled. Counting inside the throttle made the
+            // asset phase (many tiny files) crawl and then jump to 100%.
+            let reported = if let Some(shared) = &progress.shared {
+                shared.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::SeqCst)
+                    + chunk.len() as u64
+            } else {
+                downloaded
+            };
             if last_emit.elapsed().as_millis() >= 90 {
                 last_emit = std::time::Instant::now();
-                let reported = if let Some(shared) = &progress.shared {
-                    shared.fetch_add(chunk.len() as u64, std::sync::atomic::Ordering::SeqCst)
-                        + chunk.len() as u64
-                } else {
-                    downloaded
-                };
                 emit_install(
                     &progress.app,
                     &progress.stage,
@@ -3271,7 +3728,9 @@ async fn install_version(
                 fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
                 let log_path = log_dir.join(&file.id);
                 if !log_path.exists() {
-                    let _ = download_file(
+                    // We pass -Dlog4j.configurationFile at launch, so a failed
+                    // download must not be ignored.
+                    download_file(
                         &http,
                         &file.url,
                         &log_path,
@@ -3280,7 +3739,7 @@ async fn install_version(
                         None,
                         Some(&download),
                     )
-                    .await;
+                    .await?;
                 }
             }
         }
@@ -3572,7 +4031,11 @@ async fn install_version(
     if download.is_cancelled() {
         return Err(DOWNLOAD_CANCELLED.to_string());
     }
-    fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
+    // Write version metadata atomically so a crash can't leave a truncated
+    // JSON that still counts as installed.
+    let json_tmp = ver_dir.join(format!("{}.json.tmp", version_id));
+    fs::write(&json_tmp, &raw_json).map_err(|e| e.to_string())?;
+    fs::rename(&json_tmp, ver_dir.join(format!("{}.json", version_id)))
         .map_err(|e| e.to_string())?;
 
     emit_install(
@@ -3583,6 +4046,24 @@ async fn install_version(
         total,
     );
     Ok(format!("Installed Minecraft {}", version_id))
+}
+
+/// Re-runs installation without trusting the current on-disk state, to recover
+/// from partial or corrupt downloads. The download layer still skips files
+/// whose size + hash already match, and shared libraries/assets are reused.
+#[tauri::command(rename_all = "snake_case")]
+async fn repair_version(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+) -> Result<String, String> {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    // Drop only this version's folder, then reinstall cleanly. `uninstall`
+    // refuses to run while this version is the one currently launching.
+    uninstall_version(state.clone(), version_id.clone()).await?;
+    install_version(state, app, version_id).await
 }
 
 /// Pauses the active installation between chunks. Files already downloaded
@@ -4028,7 +4509,15 @@ async fn latest_modrinth_version(
     loader: &str,
 ) -> Result<Option<ModVersion>, String> {
     let versions = modrinth_versions_for(client, project_id, game_version, loader).await?;
-    Ok(versions.first().and_then(mod_version_from_json))
+    // Prefer a stable release; fall back to the newest version only when the
+    // project has no release builds for this game version/loader.
+    let chosen = versions
+        .iter()
+        .find(|version| {
+            version.get("version_type").and_then(|value| value.as_str()) == Some("release")
+        })
+        .or_else(|| versions.first());
+    Ok(chosen.and_then(mod_version_from_json))
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -4079,6 +4568,38 @@ async fn delete_mod(
         fs::remove_file(&path).map_err(|e| format!("Could not remove the mod: {}", e))?;
     }
     Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn set_mod_enabled(
+    state: tauri::State<'_, Arc<AppState>>,
+    file_name: String,
+    enabled: bool,
+) -> Result<String, String> {
+    let safe = safe_file_name(&file_name);
+    if safe != file_name || !safe.contains(".jar") {
+        return Err("Invalid mod file name.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = mods_dir(&game_dir);
+    let current = dir.join(&safe);
+    if !current.exists() {
+        return Err("That mod is no longer in the mods folder.".to_string());
+    }
+    let base = safe.trim_end_matches(".disabled");
+    let next_name = if enabled {
+        base.trim_end_matches(".disabled").to_string()
+    } else if base.ends_with(".jar") {
+        format!("{}.disabled", base)
+    } else {
+        format!("{}.jar.disabled", base)
+    };
+    let next = dir.join(&next_name);
+    if next.exists() && next != current {
+        return Err(format!("{} already exists.", next_name));
+    }
+    fs::rename(&current, &next).map_err(|e| format!("Could not rename the mod: {}", e))?;
+    Ok(next_name)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -4320,6 +4841,8 @@ pub fn run() {
             get_game_dir,
             set_game_dir,
             fetch_versions,
+            fetch_patch_notes,
+            fetch_news,
             fetch_fabric_versions,
             fetch_quilt_versions,
             fetch_forge_versions,
@@ -4335,6 +4858,7 @@ pub fn run() {
             game_status,
             check_java_installed,
             install_version,
+            repair_version,
             install_loader_version,
             pause_install,
             resume_install,
@@ -4350,6 +4874,7 @@ pub fn run() {
             install_mod,
             list_mods_dir,
             delete_mod,
+            set_mod_enabled,
             restart_app,
         ])
         .run(tauri::generate_context!())
@@ -4362,7 +4887,7 @@ mod tests {
         Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
         is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
         library_identity, maven_path, native_category, native_classifier_allowed_for,
-        neoforge_prefix, safe_relative_path, valid_version_id,
+        neoforge_prefix, offline_uuid_for, safe_relative_path, valid_version_id,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -4432,6 +4957,67 @@ mod tests {
         assert!(!valid_version_id("a\\b"));
         assert!(!valid_version_id("C:evil"));
         assert!(!valid_version_id(""));
+        assert!(!valid_version_id("."));
+        assert!(!valid_version_id("trailing."));
+        assert!(!valid_version_id("trailing "));
+        assert!(!valid_version_id("CON"));
+        assert!(!valid_version_id("nul.json"));
+        assert!(!valid_version_id("has space"));
+        assert!(!valid_version_id("star*"));
+    }
+
+    #[test]
+    fn offline_uuid_matches_vanilla_java_scheme() {
+        // UUID.nameUUIDFromBytes("OfflinePlayer:Notch") on a vanilla server.
+        assert_eq!(
+            offline_uuid_for("Notch"),
+            "b50ad385-829d-3141-a216-7e7d7539ba7f"
+        );
+        // Same name always maps to the same identity.
+        assert_eq!(offline_uuid_for("Notch"), offline_uuid_for("Notch"));
+        assert_ne!(offline_uuid_for("Notch"), offline_uuid_for("notch"));
+    }
+
+    #[test]
+    fn version_sort_key_is_a_total_order() {
+        use super::Version;
+        let mut versions = vec![
+            Version {
+                id: "custom-no-time".to_string(),
+                type_field: "release".to_string(),
+                url: String::new(),
+                time: String::new(),
+                release_time: String::new(),
+            },
+            Version {
+                id: "26.4".to_string(),
+                type_field: "release".to_string(),
+                url: String::new(),
+                time: String::new(),
+                release_time: "2026-12-01T00:00:00Z".to_string(),
+            },
+            Version {
+                id: "26.3".to_string(),
+                type_field: "release".to_string(),
+                url: String::new(),
+                time: String::new(),
+                release_time: "2026-10-01T00:00:00Z".to_string(),
+            },
+        ];
+        // Mirrors the comparator in list_versions. Must not panic and must put
+        // timestamped entries first, newest first.
+        versions.sort_by(|a, b| {
+            a.release_time
+                .is_empty()
+                .cmp(&b.release_time.is_empty())
+                .then_with(|| b.release_time.cmp(&a.release_time))
+                .then_with(|| compare_versions(&b.id, &a.id))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        assert_eq!(
+            versions.iter().map(|v| v.id.as_str()).collect::<Vec<_>>(),
+            vec!["26.4", "26.3", "custom-no-time"]
+        );
     }
 
     #[test]

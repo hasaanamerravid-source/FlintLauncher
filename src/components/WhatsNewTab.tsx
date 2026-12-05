@@ -5,24 +5,28 @@ import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
-    title: "Installs now finish",
-    text: "Mojang's version metadata is parsed the way it is actually published, including the client download that has no path field. Downloads are written to a temporary file first, so a dropped connection cannot leave a half-written jar behind.",
+    title: "Mods tab",
+    text: "Search Modrinth (or CurseForge with a free API key) filtered to your Minecraft version and loader, install with required dependencies, and enable, disable, or delete installed mods. Add a CurseForge key in Settings → Mods.",
   },
   {
-    title: "Only Java Edition",
-    text: "The sidebar lists the one game this launcher supports. The placeholder Bedrock, Dungeons, and Legends entries are gone.",
+    title: "Real Minecraft content",
+    text: "Patch Notes and news load from Mojang's launcher feed, newest first, cached for offline use, with an honest empty state. Nothing is invented, and the Realms tab is gone.",
   },
   {
-    title: "Native libraries are handled correctly",
-    text: "Modern Minecraft versions ship their native libraries as separate downloads. FlintLauncher selects the right ones for your operating system and CPU, unpacks them into the version folder, and starts Java with them in place.",
+    title: "Your offline identity is correct",
+    text: "Offline UUIDs match vanilla (MD5 of OfflinePlayer:<name>), existing accounts are repaired, and a corrupt accounts file is backed up instead of overwritten.",
   },
   {
-    title: "A proper launcher identity",
-    text: "New FlintLauncher name, app icon, window title, and installer metadata across Windows, macOS, and Linux.",
+    title: "Partial installs can't hide",
+    text: "Native extraction uses a marker and staging, a half-written jar or folder isn't treated as installed, downloads keep counting progress, HTTP 416 resumes no longer fail, and one bad log line can't kill capture. Verify / Repair re-downloads a broken version.",
   },
   {
-    title: "Offline profiles and signed updates",
-    text: "Accounts stay on this computer. The update button reads signed builds from GitHub Releases and restarts into the new version when it is installed.",
+    title: "Steadier Java discovery",
+    text: "Java is found via JAVA_HOME, PATH, macOS java_home, and common install folders. Log4Shell copy is honest about which versions each flag actually protects.",
+  },
+  {
+    title: "Calmer, less-clipped UI",
+    text: "No Realms placeholder, no invented patch notes, on-theme scrollbars, clear keyboard focus, wrapped long text, reduced-motion support, and a smaller minimum window.",
   },
 ];
 

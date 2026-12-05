@@ -12,6 +12,9 @@ import type {
   GameStatus,
   GameLogLine,
   Tab,
+  ModHit,
+  ModEntry,
+  NewsEntry,
 } from "./types";
 import classicWallpaper from "./assets/images/hero-chase-the-skies.jpg";
 import islandWallpaper from "./assets/images/wallpaper-island.jpg";
@@ -90,6 +93,8 @@ export const [consoleOpen, setConsoleOpen] = createSignal(false);
 export const [error, setError] = createSignal<string | null>(null);
 export const [gameDir, setGameDir] = createSignal<string>("");
 export const [javaInstalled, setJavaInstalled] = createSignal(false);
+export const [installedMods, setInstalledMods] = createSignal<ModEntry[]>([]);
+export const [modsBusy, setModsBusy] = createSignal(false);
 
 // ---------------------------------------------------------------------------
 // Customization (persisted in localStorage)
@@ -106,6 +111,7 @@ interface FlintSettings {
   resolutionWidth: number;
   resolutionHeight: number;
   wallpaper: string;
+  curseforgeApiKey: string;
 }
 
 export interface Wallpaper {
@@ -154,6 +160,7 @@ function defaultSettings(): FlintSettings {
     resolutionWidth: 1280,
     resolutionHeight: 720,
     wallpaper: "classic",
+    curseforgeApiKey: "",
   };
 }
 
@@ -175,6 +182,9 @@ export const [resolutionHeight, setResolutionHeightSignal] = createSignal(
   initialSettings.resolutionHeight,
 );
 export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wallpaper);
+export const [curseforgeApiKey, setCurseforgeApiKeySignal] = createSignal(
+  initialSettings.curseforgeApiKey ?? "",
+);
 
 function persistSettings() {
   const payload: FlintSettings = {
@@ -187,6 +197,7 @@ function persistSettings() {
     resolutionWidth: resolutionWidth(),
     resolutionHeight: resolutionHeight(),
     wallpaper: wallpaper(),
+    curseforgeApiKey: curseforgeApiKey(),
   };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
@@ -229,6 +240,9 @@ export function updateCustomResolution(value: boolean) {
 }
 
 export function updateResolution(width: number, height: number) {
+  // Number("") is 0 and non-numeric text is NaN; persisting either wrote
+  // `null`/`"null"` and broke the fields on reload.
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return;
   setResolutionWidthSignal(Math.max(320, Math.min(7680, Math.round(width))));
   setResolutionHeightSignal(Math.max(240, Math.min(4320, Math.round(height))));
   persistSettings();
@@ -246,6 +260,11 @@ export function updateWallpaper(id: string) {
   setWallpaperSignal(id);
   persistSettings();
   preloadWallpaper(id);
+}
+
+export function updateCurseforgeApiKey(key: string) {
+  setCurseforgeApiKeySignal(key.trim());
+  persistSettings();
 }
 
 export function wallpaperSrc(): string {
@@ -848,7 +867,9 @@ export async function reloadProfiles() {
     setOfflineMode(Boolean(active));
     setIsAuthenticated(Boolean(active));
     return ps;
-  } catch {
+  } catch (e) {
+    // Do not wipe the account list on a read error; surface it.
+    setError(String(e));
     setProfiles([]);
     setProfile(null);
     return [];
@@ -1174,6 +1195,18 @@ export async function uninstallVersion(versionId: string) {
   }
 }
 
+export async function repairVersion(versionId: string) {
+  try {
+    showToast(`Repairing Minecraft ${versionId}…`, "info");
+    await invoke("repair_version", { version_id: versionId });
+    await refreshInstalledVersions();
+    showToast(`Minecraft ${versionId} is verified and reinstalled.`, "success");
+  } catch (e) {
+    setError(String(e));
+    showToast(`Repair failed: ${e}`, "error");
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Links
 // ---------------------------------------------------------------------------
@@ -1240,6 +1273,93 @@ export async function fetchLoaderVersions(loader: string, gameVersion: string) {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Mods
+// ---------------------------------------------------------------------------
+
+export async function refreshInstalledMods() {
+  try {
+    setInstalledMods(await invoke<ModEntry[]>("list_mods_dir"));
+  } catch (e) {
+    showToast(`Could not read the mods folder: ${e}`, "error");
+  }
+}
+
+export async function searchMods(options: {
+  source: string;
+  query: string;
+  gameVersion: string;
+  loader: string;
+  offset?: number;
+}): Promise<ModHit[]> {
+  try {
+    return await invoke<ModHit[]>("search_mods", {
+      source: options.source,
+      query: options.query,
+      game_version: options.gameVersion,
+      loader: options.loader,
+      api_key: curseforgeApiKey() || null,
+      offset: options.offset ?? 0,
+    });
+  } catch (e) {
+    setError(String(e));
+    return [];
+  }
+}
+
+export async function installMod(options: {
+  source: string;
+  projectId: string;
+  versionId?: string | null;
+  gameVersion: string;
+  loader: string;
+}): Promise<string[]> {
+  setModsBusy(true);
+  try {
+    const files = await invoke<string[]>("install_mod", {
+      source: options.source,
+      project_id: options.projectId,
+      version_id: options.versionId ?? null,
+      game_version: options.gameVersion,
+      loader: options.loader,
+      api_key: curseforgeApiKey() || null,
+    });
+    await refreshInstalledMods();
+    showToast(
+      files.length === 1 ? `Installed ${files[0]}` : `Installed ${files.length} mod files`,
+      "success",
+    );
+    return files;
+  } catch (e) {
+    showToast(`Mod install failed: ${e}`, "error");
+    return [];
+  } finally {
+    setModsBusy(false);
+  }
+}
+
+export async function toggleMod(entry: ModEntry) {
+  try {
+    await invoke<string>("set_mod_enabled", {
+      file_name: entry.file_name,
+      enabled: !entry.enabled,
+    });
+    await refreshInstalledMods();
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+}
+
+export async function removeMod(entry: ModEntry) {
+  try {
+    await invoke("delete_mod", { file_name: entry.file_name });
+    await refreshInstalledMods();
+    showToast(`Removed ${entry.name}`, "success");
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+}
+
 /** Loader installs now go through the same confirmation dialog as vanilla
  * installs, so errors are visible and Retry calls the correct backend command. */
 export function installLoader(
@@ -1258,5 +1378,14 @@ export async function fetchVersionManifest() {
     // Offline or the manifest is unreachable: callers fall back to the
     // known-version list instead of showing a blocking error banner.
     return null;
+  }
+}
+
+export async function fetchNews(): Promise<NewsEntry[]> {
+  try {
+    return await invoke<NewsEntry[]>("fetch_news");
+  } catch {
+    // No network and no cached copy yet: show no news rather than inventing it.
+    return [];
   }
 }

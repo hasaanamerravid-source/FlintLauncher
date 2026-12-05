@@ -5,7 +5,7 @@ import type { Tab } from "../types";
 const TABS: { id: Tab; label: string }[] = [
   { id: "play", label: "Play" },
   { id: "installations", label: "Installations" },
-  { id: "realms", label: "Realms" },
+  { id: "mods", label: "Mods" },
   { id: "skins", label: "Skins" },
   { id: "patch-notes", label: "Patch Notes" },
 ];

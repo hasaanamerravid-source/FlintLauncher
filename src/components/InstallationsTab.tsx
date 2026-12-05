@@ -21,6 +21,7 @@ import {
   installLoader,
   openInstallDialog,
   uninstallVersion,
+  repairVersion,
   gameRunning,
 } from "../store";
 import type { McVersion } from "../types";
@@ -70,8 +71,24 @@ function InstallationsTab() {
   const [loaderVersion, setLoaderVersion] = createSignal("");
   const [loadingLoaders, setLoadingLoaders] = createSignal(false);
   const [confirmUninstall, setConfirmUninstall] = createSignal<McVersion | null>(null);
+  const [confirmRepair, setConfirmRepair] = createSignal<McVersion | null>(null);
   const [latestRelease, setLatestRelease] = createSignal(
     KNOWN_VERSIONS.find((version) => version.type === "release")?.id ?? "26.3",
+  );
+
+  // The manifest is only cached in memory; when it has not loaded (offline),
+  // fall back to the known versions for display. Keeping the fallback out of
+  // allVersions lets the next open retry instead of sticking forever.
+  const versionSource = createMemo<McVersion[]>(() =>
+    allVersions().length > 0
+      ? allVersions()
+      : KNOWN_VERSIONS.map((version) => ({
+          id: version.id,
+          type: version.type as McVersion["type"],
+          url: "",
+          time: "",
+          release_time: "",
+        })),
   );
 
   createEffect(() => {
@@ -95,17 +112,9 @@ function InstallationsTab() {
                   current),
             );
           } else {
-            // Offline: still offer the known latest release and snapshot so
-            // the picker is never empty. The custom version field remains.
-            setAllVersions(
-              KNOWN_VERSIONS.map((v) => ({
-                id: v.id,
-                type: v.type as McVersion["type"],
-                url: "",
-                time: "",
-                release_time: "",
-              })),
-            );
+            // Offline: keep the fallback out of allVersions so reopening the
+            // picker retries the manifest fetch instead of sticking to the
+            // hard-coded list until an app restart.
           }
           setLoadingVersions(false);
         });
@@ -123,7 +132,10 @@ function InstallationsTab() {
         // Ignore stale responses.
         if (loader() !== request.l || baseVersion() !== request.base) return;
         setLoaderVersions(vs);
-        setLoaderVersion(vs[vs.length - 1] ?? "");
+        // Every loader command returns newest-first now, so index 0 is the
+        // current build. Picking the last one selected the oldest Fabric
+        // loader (the meta API is newest-first).
+        setLoaderVersion(vs[0] ?? "");
         setLoadingLoaders(false);
       });
     } else {
@@ -134,7 +146,7 @@ function InstallationsTab() {
 
   const filteredVersions = () => {
     const q = search().toLowerCase().trim();
-    let list = allVersions();
+    let list = versionSource();
     if (q) list = list.filter((v) => v.id.toLowerCase().includes(q));
     return list.slice(0, 80);
   };
@@ -297,6 +309,15 @@ function InstallationsTab() {
                 </button>
                 <button
                   type="button"
+                  class="btn btn--small btn--ghost installation-repair"
+                  title="Re-check files and redownload anything missing or corrupt"
+                  disabled={gameRunning()?.version_id === version.id}
+                  onClick={() => setConfirmRepair(version)}
+                >
+                  Verify / Repair
+                </button>
+                <button
+                  type="button"
                   class="icon-button icon-button--danger"
                   title={
                     gameRunning()?.version_id === version.id
@@ -408,7 +429,7 @@ function InstallationsTab() {
                 value={baseVersion()}
                 onChange={(e) => setBaseVersion(e.currentTarget.value)}
               >
-                <For each={allVersions().filter((v) => v.type === "release").slice(0, 40)}>
+                <For each={versionSource().filter((v) => v.type === "release")}>
                   {(v) => <option value={v.id}>{v.id}</option>}
                 </For>
               </select>
@@ -431,8 +452,8 @@ function InstallationsTab() {
               </Show>
             </div>
             <p class="field-hint">
-              Installs {loader()} {loaderVersion()} on top of Minecraft {baseVersion()}. A separate
-              instance folder is created under versions/.
+              Installs {loader()} {loaderVersion()} on top of Minecraft {baseVersion()}. Loader
+              files are stored under versions/ in your game folder.
             </p>
             <div class="modal-actions">
               <button
@@ -480,6 +501,43 @@ function InstallationsTab() {
             </button>
           </div>
         </Modal>
+      </Show>
+
+      <Show when={confirmRepair()}>
+        {(version) => (
+          <Modal
+            title={`Repair Minecraft ${version().id}?`}
+            subtitle="Files are re-downloaded when missing or corrupt"
+            width="430px"
+            onClose={() => setConfirmRepair(null)}
+          >
+            <p class="install-state-text">
+              The version folder is cleared and this version is reinstalled. Shared libraries,
+              assets, worlds, and other installed versions are not touched. Files already on disk
+              that match are reused.
+            </p>
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="btn btn--ghost"
+                onClick={() => setConfirmRepair(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="btn btn--primary"
+                onClick={() => {
+                  const id = version().id;
+                  setConfirmRepair(null);
+                  void repairVersion(id);
+                }}
+              >
+                Verify / Repair
+              </button>
+            </div>
+          </Modal>
+        )}
       </Show>
 
       <Show when={confirmUninstall()}>

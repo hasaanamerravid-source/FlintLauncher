@@ -17,6 +17,12 @@ const FOCUSABLE =
 // dialog; otherwise one Escape closes every modal opened on top of another.
 const modalStack: symbol[] = [];
 
+/** True while any Modal is open. Global keyboard shortcuts use this so they
+ * do not fire behind a dialog. */
+export function hasOpenModal(): boolean {
+  return modalStack.length > 0;
+}
+
 function Modal(props: ModalProps) {
   let panel: HTMLDivElement | undefined;
   let restore: HTMLElement | null = null;
