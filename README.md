@@ -34,42 +34,6 @@ This is the maintenance release after the 1.1.2 bug-audit build.
 - **Steadier shortcuts.** Range inputs no longer swallow global tab/launch shortcuts.
 - **Cleaned up.** Unused demo button styles and icon removed, live content stays real, and the release version is now consistently 1.1.3.
 
-## What changed in 1.1.2
-
-This is the final bug-audit release. It fixes the remaining correctness, security, and UI issues found in the full code review.
-
-- **Real mod-loader installs.** Forge and NeoForge installers now run off the UI thread, require a successful base install, receive an official-format profile file, and are moved into the version id the launcher uses. Fabric/Quilt libraries are actually downloaded and placed on the classpath, and all loaders use the same confirmation dialog, progress bar, and Retry flow as vanilla installs.
-- **No more phantom installations.** The version list and `is_version_installed` both verify the version JSON, client jar (including `inheritsFrom` for loaders), and asset index before a version is marked installed. Every asset in the index must download successfully before an install is reported complete.
-- **Security hardening.** Version ids and every library path from remote metadata are validated before they touch disk; offline account names are validated server-side with deterministic offline UUIDs; Mojang's Log4j config is inherited and applied to loader versions.
-- **Download reliability.** Cached files are checked by SHA-1/size, downloads retry with backoff, stalled connections time out, and a completed file replaces its target atomically.
-- **Launch and console fixes.** Loader libraries and Mojang's default JVM arguments merge correctly, library duplicates are resolved in the loader's favour, legacy natives with `${arch}` resolve, client jar comes last on the classpath, and Java-too-old/too-new guidance is clear.
-- **UI and accessibility.** Only the topmost modal responds to Escape/Tab and focus is restored properly; the version picker derives the newest release from Mojang's manifest; loader versions are labelled correctly; the two update buttons share one state and show release notes; the accent colour now applies to hovers, progress, and status; reduced motion follows the OS setting.
-- **Cleanup.** Unused Tailwind, the dead curl installer fallback, and stale dependencies were removed. TypeScript types now match the serialized Rust data.
-
-## What changed in 1.0.6
-
-- **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page cross-fades between backgrounds and shows last-played time and total playtime for the selected version.
-- **Faster, resumable downloads.** Interrupted downloads now keep their `.part` file and continue with an HTTP Range request instead of restarting the file from zero. Stop still leaves completed files reusable.
-- **Security fix for Log4Shell (CVE-2021-44228).** Every launch adds `-Dlog4j2.formatMsgNoLookups=true`, `-Dlog4j2.disable.jndi=true`, and `-Djava.rmi.server.useCodebaseOnly=true`. This protects Minecraft 1.7–1.18.1 and is harmless on modern versions.
-- **Smarter console.** Filter by All / Game / Launcher / Errors, follow the tail automatically, jump back to the latest line, toggle wrapping, see the line count, and save the console to `logs/` with one click.
-- **Better installations.** Search installed versions, sort by recently played or name, rescan the folder, and see last-played and total playtime per installation. The version picker also has search and play history.
-- **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+Enter, Ctrl+`, Ctrl+, and Ctrl+1–5).
-- **RAM slider tied to the machine.** The maximum is installed memory minus 1 GB (capped at 32 GB), with dynamic presets and the total shown in Settings.
-- **Performance and polish.** Long lists use `content-visibility`, wallpapers load lazily and the selected one is preloaded, page/card/button animations and a toast stack were added (all disabled by Reduce motion), and an error boundary replaces raw stack traces with a recovery screen.
-- **Release engineering.** macOS now builds on `macos-latest`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
-
-## What changed in 1.0.5
-
-- The in-app console now always shows launcher messages (Java runtime, game folder, process start, exit code) as well as Minecraft stdout/stderr, so a failed launch is never an empty terminal. Log lines are batched to keep the UI responsive.
-- Fixed opening the game folder, version folder, and logs folder. These now use backend commands instead of the frontend opener scope, which was rejecting arbitrary paths.
-- The game directory can be changed with a native **Browse…** picker or a typed path. The folder is created and checked for write access, the choice is persisted, and installed versions, the selected version, profiles, and Java are refreshed immediately.
-- Downloads can be paused, resumed, or stopped from the bottom bar. Stopping removes temporary `.part` files and leaves the version marked as not installed; completed files are reused on retry.
-- Redesigned the download bar around the Minecraft launcher look: grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
-- Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
-- Restyled the memory slider with a Minecraft-style track, block thumb, live value, and quick 2/4/8/16 GB presets. The default accent is now Minecraft green.
-- Removed the unfinished Mods library so it can be rebuilt properly later instead of shipping a half-working feature. Existing mods in the game's `mods` folder are untouched.
-- General polish: wrapped settings rows, clearer install dialog actions, and reduced console/download re-render churn.
-
 ## Downloads and network use
 
 | Action | Network access |
