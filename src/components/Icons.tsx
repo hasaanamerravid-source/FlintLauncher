@@ -125,16 +125,6 @@ export function Play(props: IconProps) {
   return base(props, <path d="M8 5.5l10 6.5-10 6.5z" fill="currentColor" stroke="none" />);
 }
 
-export function PlayDemo(props: IconProps) {
-  return base(
-    props,
-    <>
-      <path d="M8 6l9 6-9 6z" fill="currentColor" stroke="none" />
-      <path d="M5 5v14" />
-    </>,
-  );
-}
-
 export function User(props: IconProps) {
   return base(
     props,

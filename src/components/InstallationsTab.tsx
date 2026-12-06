@@ -1,7 +1,5 @@
 import { createMemo, createSignal, For, Show, createEffect } from "solid-js";
 import {
-  formatLastPlayed,
-  formatPlaytime,
   gameDir,
   installedVersions,
   installationIcons,
@@ -266,7 +264,6 @@ function InstallationsTab() {
           >
             <For each={visibleInstalled()}>
               {(version) => {
-                const stats = () => playStatsFor(version.id);
                 return (
                   <div class="installation-row">
                 <button
@@ -285,19 +282,8 @@ function InstallationsTab() {
                   )}
                 </button>
                 <div class="installation-copy">
-                  <div class="installation-name">{versionLabel(version.id)}</div>
-                  <div class="installation-meta">
-                    Minecraft {version.id} · {typeName(version.type, version.id)}
-                    <Show when={stats()}>
-                      {(record) => (
-                        <span class="installation-history">
-                          {" "}
-                          · Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
-                          {formatPlaytime(record().seconds)} played
-                        </span>
-                      )}
-                    </Show>
-                  </div>
+                  <div class="installation-name">{version.id}</div>
+                  <div class="installation-meta">{typeName(version.type, version.id)}</div>
                 </div>
                 <button
                   type="button"

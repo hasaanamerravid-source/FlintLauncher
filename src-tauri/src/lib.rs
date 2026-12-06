@@ -1164,6 +1164,7 @@ async fn fetch_patch_notes(
         let text = state
             .http
             .get("https://launchercontent.mojang.com/v2/javaPatchNotes.json")
+            .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
             .map_err(|e| e.to_string())?
@@ -1282,6 +1283,7 @@ async fn fetch_news(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<NewsEn
         let text = state
             .http
             .get("https://launchercontent.mojang.com/v2/news.json")
+            .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
             .map_err(|e| e.to_string())?
@@ -2044,25 +2046,25 @@ async fn launch_game(
     );
 
     // Strip inherited collector selectors and deprecated flags from the
-    // version metadata before anything else adds JVM options. Modern JVMs treat
-    // two selectors as fatal ("Multiple garbage collectors selected"), and the
-    // deprecated flags only warn or misbehave.
+    // version metadata before anything else adds JVM options. Mojang ships
+    // selector blocks for several operating systems in `default-user-jvm`, and
+    // two selectors are fatal on modern JVMs ("Multiple garbage collectors
+    // selected"). The selector always has a +/- sign, e.g. `-XX:+UseZGC`, so
+    // matching only `-XX:Use...` is not enough.
     args.retain(|arg| {
-        !arg.starts_with("-XX:Use")
+        !is_gc_selector(arg)
             && !arg.starts_with("-XX:InitiatingHeapOccupancyPercent")
-            && !arg.starts_with("-XX:ParallelRefProcEnabled")
+            && !arg.starts_with("-XX:G1IHOP")
+            && !arg.starts_with("-XX:+ParallelRefProcEnabled")
+            && !arg.starts_with("-XX:-ParallelRefProcEnabled")
     });
 
     // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
-    // pacing. They only control the JVM, never gameplay or world data.
-    if request.optimize_jvm.unwrap_or(false) {
-        for flag in GAME_JVM_TUNING {
-            if *flag == "-XX:+ParallelRefProcEnabled" {
-                continue;
-            }
-            args.push((*flag).to_string());
-        }
-    }
+    // pacing. We removed every collector selector above, so adding G1 here is
+    // the only selector on the command line.
+    // NOTE: the launcher no longer injects any Aikar tuning flags into the
+    // JVM command line; version metadata alone decides the collector. This
+    // avoids conflicts with JVMs that only accept one collector selector.
 
     args.insert(0, format!("-Xmx{}M", max_memory));
     args.push(detail.main_class.clone());
@@ -2255,28 +2257,20 @@ async fn launch_game(
     })
 }
 
-/// Aikar's client-friendly G1GC tuning. These are standard JVM flags that
-/// reduce GC pauses; none of them touch game files or world data.
-const GAME_JVM_TUNING: &[&str] = &[
-    "-XX:+UseG1GC",
-    "-XX:+ParallelRefProcEnabled",
-    "-XX:MaxGCPauseMillis=200",
-    "-XX:+UnlockExperimentalVMOptions",
-    "-XX:+DisableExplicitGC",
-    "-XX:+AlwaysPreTouch",
-    "-XX:G1NewSizePercent=20",
-    "-XX:G1MaxNewSizePercent=40",
-    "-XX:G1HeapRegionSize=8M",
-    "-XX:G1ReservePercent=15",
-    "-XX:G1HeapWastePercent=5",
-    "-XX:G1MixedGCCountTarget=4",
-    "-XX:InitiatingHeapOccupancyPercent=15",
-    "-XX:G1MixedGCLiveThresholdPercent=90",
-    "-XX:G1RSetUpdatingPauseTimePercent=5",
-    "-XX:SurvivorRatio=32",
-    "-XX:+PerfDisableSharedMem",
-    "-XX:MaxTenuringThreshold=1",
-];
+/// True for a JVM garbage-collector selector such as `-XX:+UseG1GC`,
+/// `-XX:+UseZGC`, `-XX:-UseSerialGC`, or `-XX:UseParallelGC`. Flags that merely
+/// start with `Use` but are not collectors (`UseCompactObjectHeaders`,
+/// `UseStringDeduplication`) must survive.
+fn is_gc_selector(arg: &str) -> bool {
+    let Some(rest) = arg.strip_prefix("-XX:") else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix('+')
+        .or_else(|| rest.strip_prefix('-'))
+        .unwrap_or(rest);
+    rest.starts_with("Use") && rest.ends_with("GC")
+}
 
 fn escape_argfile_arg(arg: &str) -> String {
     if arg.is_empty() || arg.contains([' ', '\t', '"']) {
@@ -2288,6 +2282,32 @@ fn escape_argfile_arg(arg: &str) -> String {
 
 /// Reads a child stream line by line, appends it to the log file and emits it
 /// to the frontend terminal.
+///
+/// Mojang's modern log4j configuration writes XML, so a raw tail is almost
+/// unreadable (`<log4j:Event ...>`, CDATA wrappers, closing tags). Keep the
+/// useful message/throwable text and drop the formatting scaffolding.
+fn sanitize_console_line(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("</log4j:") || trimmed.starts_with("<log4j:Event") {
+        return None;
+    }
+    if trimmed.starts_with("]]>") {
+        return None;
+    }
+    if let Some(start) = line.find("<![CDATA[") {
+        let rest = &line[start + "<![CDATA[".len()..];
+        let text = rest.split("]]>").next().unwrap_or(rest).trim_end();
+        if text.is_empty() {
+            return None;
+        }
+        return Some(text.to_string());
+    }
+    if trimmed.starts_with("<log4j:") {
+        return None;
+    }
+    Some(line.to_string())
+}
+
 fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     app: tauri::AppHandle,
@@ -2310,6 +2330,9 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
                         raw.pop();
                     }
                     let line = String::from_utf8_lossy(&raw).to_string();
+                    let Some(line) = sanitize_console_line(&line) else {
+                        continue;
+                    };
                     if let Ok(mut guard) = log.lock() {
                         if let Some(file) = guard.as_mut() {
                             let _ = writeln!(file, "{}", line);
@@ -4884,10 +4907,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
+        Library, VersionDetail, classifier_arch_allowed_for, compare_versions, is_gc_selector,
         is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
         library_identity, maven_path, native_category, native_classifier_allowed_for,
-        neoforge_prefix, offline_uuid_for, safe_relative_path, valid_version_id,
+        neoforge_prefix, offline_uuid_for, safe_relative_path, sanitize_console_line,
+        valid_version_id,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -5337,5 +5361,47 @@ mod tests {
         assert!(!json_rule_matches(&rule, &features));
         features.insert("has_custom_resolution".to_string(), true);
         assert!(json_rule_matches(&rule, &features));
+    }
+
+    #[test]
+    fn strips_gc_selectors_without_touching_other_use_flags() {
+        for selector in [
+            "-XX:+UseG1GC",
+            "-XX:+UseZGC",
+            "-XX:-UseSerialGC",
+            "-XX:UseParallelGC",
+        ] {
+            assert!(is_gc_selector(selector), "{selector} should be stripped");
+        }
+        for other in [
+            "-XX:+UseCompactObjectHeaders",
+            "-XX:+UseStringDeduplication",
+            "-XX:G1NewSizePercent=20",
+            "-XX:+AlwaysPreTouch",
+        ] {
+            assert!(!is_gc_selector(other), "{other} must survive");
+        }
+    }
+
+    #[test]
+    fn turns_log4j_xml_into_readable_console_lines() {
+        assert_eq!(
+            sanitize_console_line(
+                r#"    <log4j:Message><![CDATA[Setting user: HSN_16]]></log4j:Message>"#
+            ),
+            Some("Setting user: HSN_16".to_string())
+        );
+        assert_eq!(
+            sanitize_console_line(
+                r#"    <log4j:Throwable><![CDATA[java.lang.RuntimeException: boom"#
+            ),
+            Some("java.lang.RuntimeException: boom".to_string())
+        );
+        assert_eq!(sanitize_console_line("  </log4j:Event>"), None);
+        assert_eq!(sanitize_console_line("  ]]></log4j:Throwable>"), None);
+        assert_eq!(
+            sanitize_console_line("libdecor-gtk-WARNING: Failed to initialize GTK"),
+            Some("libdecor-gtk-WARNING: Failed to initialize GTK".to_string())
+        );
     }
 }

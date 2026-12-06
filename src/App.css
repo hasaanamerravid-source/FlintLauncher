@@ -924,24 +924,6 @@ input {
   gap: 4px;
 }
 
-.demo-button {
-  width: 27px;
-  height: 27px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  color: #dfdad6;
-  background: rgba(23, 22, 21, 0.62);
-  border: 1px solid #625b56;
-  border-radius: 2px;
-  backdrop-filter: blur(4px);
-}
-
-.demo-button:hover {
-  background: rgba(38, 36, 35, 0.92);
-  border-color: #8b837d;
-}
-
 /* Version selector -------------------------------------------------------- */
 
 .version-dropdown {

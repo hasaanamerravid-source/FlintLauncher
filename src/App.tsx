@@ -42,12 +42,13 @@ const TAB_ORDER: Tab[] = ["play", "installations", "mods", "skins", "patch-notes
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.isContentEditable ||
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT"
-  );
+  if (target.isContentEditable) return true;
+  if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
+  if (target.tagName !== "INPUT") return false;
+  // Range/checkbox/radio inputs are controlled with the keyboard and must not
+  // swallow global shortcuts such as Ctrl+1 or Ctrl+Enter.
+  const type = (target as HTMLInputElement).type;
+  return !["range", "checkbox", "radio", "button", "submit", "reset", "color"].includes(type);
 }
 
 function App() {

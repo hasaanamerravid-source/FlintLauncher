@@ -24,6 +24,17 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
+## What changed in 1.1.3
+
+This is the maintenance release after the 1.1.2 bug-audit build.
+
+- **Fixed the fatal JVM crash.** Minecraft version metadata can select more than one garbage collector (`-XX:+UseZGC` together with `-XX:+UseG1GC`); modern JVMs treat that as fatal during VM init. FlintLauncher now strips inherited collector selectors before applying its own launch options, so the game starts again.
+- **Readable console.** The in-app console and saved logs now strip Mojang's log4j XML scaffolding and keep the real log messages and throwables.
+- **Correct version labels.** Installed versions in the installations list and version picker now show the real version id instead of a shared "Release" label.
+- **Honest memory scale.** The memory slider scale and the installed-memory label now show real values instead of rounded ones.
+- **Steadier shortcuts.** Range inputs no longer swallow global tab/launch shortcuts.
+- **Cleaned up.** Unused demo button styles and icon removed, live content stays real, and the release version is now consistently 1.1.3.
+
 ## What changed in 1.1.2
 
 This is the final bug-audit release. It fixes the remaining correctness, security, and UI issues found in the full code review.
@@ -157,7 +168,6 @@ src/
   App.css                 Design system and layout
   store.ts                Reactive state and Tauri command wrappers
   types.ts                Shared TypeScript types
-  data/news.ts            Local news card content
   components/
     Sidebar.tsx           Brand, account bar, Java Edition entry, tools
     AccountMenu.tsx       Offline account CRUD + delete confirmation
@@ -167,17 +177,17 @@ src/
     PlayButton.tsx        PLAY / INSTALL / LAUNCHING button
     InstallDialog.tsx     Confirmation, progress, and failure details
     InstallationsTab.tsx  Installed versions and new-installation picker
+    ModsTab.tsx           Modrinth + CurseForge library
     Modal.tsx             Shared dialog
     UpdateButton.tsx      Signed self-update flow
-    SettingsTab.tsx       Game directory, memory, Java, accounts, updates
-    RealmsTab.tsx         Realms information (official launcher only)
+    SettingsTab.tsx       Game directory, memory, Java, accounts, updates, mods
     SkinsTab.tsx          Local profile and skin information
-    PatchNotesTab.tsx     Local release notes
+    PatchNotesTab.tsx     Live patch notes from Mojang
     WhatsNewTab.tsx       Launcher release notes
   assets/images/          Hero, news art, game icons, Java Edition logo
   assets/fonts/           Noto Sans and Press Start 2P
 scripts/curl-install.js   Minimal npm replacement for sandboxed builds
-.github/workflows/        Cross-platform release workflow
+.github/workflows/        Cross-platform release workflow, GitHub Pages deploy
 ```
 
 ## Tauri commands
@@ -197,6 +207,10 @@ scripts/curl-install.js   Minimal npm replacement for sandboxed builds
 | `save_console_log` | Write the in-app console to a timestamped file in `logs/`. | No |
 | `fetch_versions` | Fetch Mojang's version manifest. | Yes, explicit |
 | `install_version` | Download, verify, and install a version. | Yes, explicit |
+| `repair_version` | Clear a version folder and reinstall it to recover from partial downloads. | Yes, explicit |
+| `fetch_patch_notes` | Fetch Mojang's live Java patch notes feed. | Yes, explicit |
+| `fetch_news` | Fetch Mojang's live Java news feed. | Yes, explicit |
+| `install_mod` / `list_mods_dir` / `delete_mod` / `set_mod_enabled` | Manage mods in the shared mods folder. | Only the chosen Modrinth/CurseForge source |
 | `restart_app` | Restart after applying an update. | No |
 
 `install_version` is the only command that downloads game files. The frontend calls it exclusively from the confirmation dialog.

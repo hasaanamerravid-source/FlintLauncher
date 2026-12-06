@@ -76,18 +76,18 @@ function SettingsTab() {
     setApiKeyInput(curseforgeApiKey());
   });
 
-  const memoryLabel = () => {
-    const value = memoryMb();
+  const formatMemory = (value: number) => {
     const gb = value / 1024;
     return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
   };
+
+  const memoryLabel = () => formatMemory(memoryMb());
 
   const maxMemory = () => memoryMaxMb();
   const systemLabel = () => {
     const total = systemMemoryMb();
     if (total <= 0) return "";
-    const gb = Math.round(total / 1024);
-    return `${gb} GB installed`;
+    return `${formatMemory(total)} installed`;
   };
 
   const memoryPercent = () =>
@@ -209,9 +209,9 @@ function SettingsTab() {
             />
           </div>
           <div class="ram-scale" aria-hidden="true">
-            <span>1 GB</span>
-            <span>{Math.round(maxMemory() / 2048)} GB</span>
-            <span>{Math.round(maxMemory() / 1024)} GB</span>
+            <span>{formatMemory(1024)}</span>
+            <span>{formatMemory(Math.round((1024 + maxMemory()) / 2 / 512) * 512)}</span>
+            <span>{formatMemory(maxMemory())}</span>
           </div>
           <div class="ram-presets">
             <For each={memoryPresets()}>
