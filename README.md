@@ -28,7 +28,7 @@
 This is the maintenance release after the 1.1.2 bug-audit build.
 
 - **Fixed the fatal JVM crash.** Minecraft version metadata can select more than one garbage collector (`-XX:+UseZGC` together with `-XX:+UseG1GC`); modern JVMs treat that as fatal during VM init. FlintLauncher now strips inherited collector selectors before applying its own launch options, so the game starts again.
-- **Readable console.** The in-app console and saved logs now strip Mojang's log4j XML scaffolding and keep the real log messages and throwables.
+- **Readable console.** The in-app console and saved logs now strip Mojang's log4j XML scaffolding and keep the real log messages and throwables which makes it alot cleaner and easier to focus and read
 - **Correct version labels.** Installed versions in the installations list and version picker now show the real version id instead of a shared "Release" label.
 - **Honest memory scale.** The memory slider scale and the installed-memory label now show real values instead of rounded ones.
 - **Steadier shortcuts.** Range inputs no longer swallow global tab/launch shortcuts.
