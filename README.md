@@ -25,6 +25,13 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
+## What changed in 1.1.5
+
+- **Official Deep Freeze wallpapers.** The ten backgrounds added in v1.1.4 are replaced with official **Mojang Studios** artwork for the Minecraft **Deep Freeze** update (Minecraft 26.4 / Bedrock 26.70): Deep Freeze key art + promo, Frozen Steve, Brittle Ice Crevice, Ice Crystals, Large Icicles, Grand Hall, Cold Sulfur Cubes, name reveal, and release art. Still 26 sharp Play-page backgrounds; optional slideshow included.
+- **Play cleanup.** The `Ctrl + Enter to launch` hint is removed; the left-side last-played / "Not played yet" clutter beside it is removed. The `Ctrl+Enter` launch shortcut is removed; other shortcuts, launching itself, version selection, and playtime elsewhere remain intact.
+- **Current-stack optimization.** Keep Tauri + SolidJS + Rust; code-split non-Play pages + install dialog (initial app JS reduced locally from ~139 kB to ~88 kB before gzip); animate progress with `transform: scaleX()` instead of `width`; recompress 1920×1080 wallpapers (source set ~6.5 MiB → ~5.5 MiB); verify existing release profile (`opt-level=3`, `lto`, `codegen-units=1`, `panic=abort`, `strip`); reduce duplicate work checked; no feature tradeoffs.
+- Version bumped to **1.1.5**.
+
 ## What changed in 1.1.4
 
 FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances, a cleaner safer mod library, more wallpapers, and reliable version + download management. Styling is preserved; clutter, dead buttons, placeholder copy, news cards, **Buy as Gift**, and CurseForge are removed.
@@ -47,7 +54,7 @@ FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances,
 - **Security fix for Log4Shell (CVE-2021-44228).** Every launch adds `-Dlog4j2.formatMsgNoLookups=true`, `-Dlog4j2.disable.jndi=true`, and `-Djava.rmi.server.useCodebaseOnly=true`. This protects Minecraft 1.7–1.18.1 and is harmless on modern versions.
 - **Smarter console.** Filter by All / Game / Launcher / Errors, follow the tail automatically, jump back to the latest line, toggle wrapping, see the line count, and save the console to `logs/` with one click.
 - **Better installations.** Search installed versions, sort by recently played or name, rescan the folder, and see last-played and total playtime per installation. The version picker also has search and play history.
-- **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+Enter, Ctrl+`, Ctrl+, and Ctrl+1–5).
+- **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+`, Ctrl+, and Ctrl+1–5).
 - **RAM slider tied to the machine.** The maximum is installed memory minus 1 GB (capped at 32 GB), with dynamic presets and the total shown in Settings.
 - **Performance and polish.** Long lists use `content-visibility`, wallpapers load lazily and the selected one is preloaded, page/card/button animations and a toast stack were added (all disabled by Reduce motion), and an error boundary replaces raw stack traces with a recovery screen.
 - **Release engineering.** macOS now builds on `macos-latest`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
@@ -245,7 +252,7 @@ The parser tests include Mojang's real `26.3` metadata and a minimal modern mani
 
 - Source code: MIT. See [LICENSE](LICENSE).
 - Minecraft art, the Java Edition logo, game icons, Steve skin, and the official wallpapers already in `src/assets/images`: property of Mojang Studios/Microsoft. Those artworks are included for a non-commercial fan project and were sourced from the Minecraft Wiki's copies of official Mojang artwork. Remove or replace them if you redistribute this for other purposes.
-- The ten added `wallpaper-aurora-peaks.jpg`, `wallpaper-cherry-meadow.jpg`, `wallpaper-amethyst-cavern.jpg`, `wallpaper-coral-reef.jpg`, `wallpaper-autumn-forest.jpg`, `wallpaper-redstone-workshop.jpg`, `wallpaper-sunrise-shore.jpg`, `wallpaper-snowy-village.jpg`, `wallpaper-mushroom-hollow.jpg`, and `wallpaper-desert-ruins.jpg`: original procedural artwork generated for FlintLauncher; no official Mojang artwork was used in those files.
+- The ten added `wallpaper-deep-freeze.jpg`, `wallpaper-deep-freeze-key-art.jpg`, `wallpaper-frozen-steve.jpg`, `wallpaper-brittle-ice-crevice.jpg`, `wallpaper-ice-crystals.jpg`, `wallpaper-large-icicles.jpg`, `wallpaper-grand-hall.jpg`, `wallpaper-cold-sulfur-cubes.jpg`, `wallpaper-deep-freeze-name-reveal.jpg`, `wallpaper-deep-freeze-promo.jpg`: official Mojang Studios **Deep Freeze** update artwork and screenshots, as republished by the Minecraft Wiki. Copyrighted Mojang artwork is included for this non-commercial fan project under the [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines); remove or replace it if you redistribute this for other purposes.
 - Noto Sans and Press Start 2P: SIL Open Font License.
 - The FlintLauncher name and grass-block icon are original artwork for this project.
 - This project is not approved by or associated with Mojang Studios or Microsoft.

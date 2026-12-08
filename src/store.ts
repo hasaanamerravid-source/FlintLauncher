@@ -31,18 +31,18 @@ import savannaWallpaper from "./assets/images/wallpaper-savanna.jpg";
 import anniversaryWallpaper from "./assets/images/wallpaper-anniversary.jpg";
 import bundleWallpaper from "./assets/images/wallpaper-bundle.jpg";
 import dungeonsWallpaper from "./assets/images/wallpaper-dungeons.jpg";
-import auroraPeaksWallpaper from "./assets/images/wallpaper-aurora-peaks.jpg";
-import cherryMeadowWallpaper from "./assets/images/wallpaper-cherry-meadow.jpg";
-import amethystCavernWallpaper from "./assets/images/wallpaper-amethyst-cavern.jpg";
-import coralReefWallpaper from "./assets/images/wallpaper-coral-reef.jpg";
-import autumnForestWallpaper from "./assets/images/wallpaper-autumn-forest.jpg";
-import redstoneWorkshopWallpaper from "./assets/images/wallpaper-redstone-workshop.jpg";
-import sunriseShoreWallpaper from "./assets/images/wallpaper-sunrise-shore.jpg";
-import snowyVillageWallpaper from "./assets/images/wallpaper-snowy-village.jpg";
-import mushroomHollowWallpaper from "./assets/images/wallpaper-mushroom-hollow.jpg";
-import desertRuinsWallpaper from "./assets/images/wallpaper-desert-ruins.jpg";
+import deepFreezeWallpaper from "./assets/images/wallpaper-deep-freeze.jpg";
+import deepFreezeKeyArtWallpaper from "./assets/images/wallpaper-deep-freeze-key-art.jpg";
+import frozenSteveWallpaper from "./assets/images/wallpaper-frozen-steve.jpg";
+import brittleIceCreviceWallpaper from "./assets/images/wallpaper-brittle-ice-crevice.jpg";
+import iceCrystalsWallpaper from "./assets/images/wallpaper-ice-crystals.jpg";
+import largeIciclesWallpaper from "./assets/images/wallpaper-large-icicles.jpg";
+import grandHallWallpaper from "./assets/images/wallpaper-grand-hall.jpg";
+import coldSulfurCubesWallpaper from "./assets/images/wallpaper-cold-sulfur-cubes.jpg";
+import deepFreezeNameRevealWallpaper from "./assets/images/wallpaper-deep-freeze-name-reveal.jpg";
+import deepFreezePromoWallpaper from "./assets/images/wallpaper-deep-freeze-promo.jpg";
 
-export const APP_VERSION = "1.1.4";
+export const APP_VERSION = "1.1.5";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -147,16 +147,16 @@ export const WALLPAPERS: Wallpaper[] = [
   { id: "anniversary", name: "15th Anniversary", src: anniversaryWallpaper },
   { id: "bundle", name: "Java & Bedrock", src: bundleWallpaper },
   { id: "dungeons", name: "Dungeons", src: dungeonsWallpaper },
-  { id: "aurora-peaks", name: "Aurora Peaks", src: auroraPeaksWallpaper },
-  { id: "cherry-meadow", name: "Cherry Meadow", src: cherryMeadowWallpaper },
-  { id: "amethyst-cavern", name: "Amethyst Cavern", src: amethystCavernWallpaper },
-  { id: "coral-reef", name: "Coral Reef", src: coralReefWallpaper },
-  { id: "autumn-forest", name: "Autumn Forest", src: autumnForestWallpaper },
-  { id: "redstone-workshop", name: "Redstone Workshop", src: redstoneWorkshopWallpaper },
-  { id: "sunrise-shore", name: "Sunrise Shore", src: sunriseShoreWallpaper },
-  { id: "snowy-village", name: "Snowy Village", src: snowyVillageWallpaper },
-  { id: "mushroom-hollow", name: "Mushroom Hollow", src: mushroomHollowWallpaper },
-  { id: "desert-ruins", name: "Desert Ruins", src: desertRuinsWallpaper }
+  { id: "deep-freeze", name: "Deep Freeze", src: deepFreezeWallpaper },
+  { id: "deep-freeze-key-art", name: "Deep Freeze Key Art", src: deepFreezeKeyArtWallpaper },
+  { id: "frozen-steve", name: "Frozen Steve", src: frozenSteveWallpaper },
+  { id: "brittle-ice-crevice", name: "Brittle Ice Crevice", src: brittleIceCreviceWallpaper },
+  { id: "ice-crystals", name: "Ice Crystals", src: iceCrystalsWallpaper },
+  { id: "large-icicles", name: "Large Icicles", src: largeIciclesWallpaper },
+  { id: "grand-hall", name: "Grand Hall", src: grandHallWallpaper },
+  { id: "cold-sulfur-cubes", name: "Cold Sulfur Cubes", src: coldSulfurCubesWallpaper },
+  { id: "deep-freeze-name-reveal", name: "Deep Freeze Name Reveal", src: deepFreezeNameRevealWallpaper },
+  { id: "deep-freeze-promo", name: "Deep Freeze Promo", src: deepFreezePromoWallpaper }
 ];
 
 function loadSettings(): FlintSettings {
@@ -185,6 +185,11 @@ function loadSettings(): FlintSettings {
         }
         merged.installationIcons = icons;
       }
+    }
+    // Removed v1.1.4 generated backgrounds (and any unknown ids) fall back to
+    // an installed official wallpaper instead of leaving stale localStorage.
+    if (!WALLPAPERS.some((item) => item.id === merged.wallpaper)) {
+      merged.wallpaper = fallback.wallpaper;
     }
     // Drop removed providers + unknown keys from legacy localStorage, and do
     // not leave an old CurseForge API key sitting on disk.

@@ -52,6 +52,12 @@ function DownloadBar() {
     return progress.stage === "preparing" ? 1 : 0;
   };
 
+  const indeterminate = () =>
+    installRunning() &&
+    !installPaused() &&
+    installProgress().total === 0 &&
+    installProgress().stage !== "preparing";
+
   const message = () => {
     if (installError()) return "Download interrupted";
     if (installPaused()) return "Paused · resume whenever you are ready";
@@ -132,11 +138,7 @@ function DownloadBar() {
           <div
             class="progress-track progress-track--bar"
             classList={{
-              "progress-track--indeterminate":
-                installRunning() &&
-                !installPaused() &&
-                installProgress().total === 0 &&
-                installProgress().stage !== "preparing",
+              "progress-track--indeterminate": indeterminate(),
               "progress-track--paused": installPaused(),
             }}
             role="progressbar"
@@ -146,7 +148,17 @@ function DownloadBar() {
             aria-valuenow={Math.round(percent())}
             aria-valuetext={`${Math.round(percent())}% — ${message()}`}
           >
-            <div class="progress-fill" style={{ width: `${percent()}%` }} />
+            <div
+              class="progress-fill"
+              style={
+                indeterminate()
+                  ? undefined
+                  : {
+                      width: "100%",
+                      transform: `scaleX(${Math.max(0, Math.min(100, percent())) / 100})`,
+                    }
+              }
+            />
           </div>
           <div class="download-bar-meta">
             <span

@@ -102,7 +102,11 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** (1.1.4): Ely.by + Microsoft, separate per-version instances, a better mod library, cleaner UI, security hardening, reliable downloads, more wallpapers, and verified repair.
+            **FlintLauncher v__VERSION__** (1.1.5): **official Minecraft Deep Freeze artwork**, cleaner Play screen, Ely.by + Microsoft, separate per-version instances, a better mod library, cleaner UI, security hardening, reliable downloads, more wallpapers, and verified repair.
+
+            **Wallpapers**
+            - The ten added backgrounds are replaced with official **Mojang Studios** **Deep Freeze** update artwork + screenshots, re-framed to 1920×1080; still 26 total; optional slideshow.
+            - Play tab: removed the `Ctrl + Enter to launch` hint and left-side last-played clutter.
 
             **Accounts + skins**
             - Ely.by sign-in (optional 2FA), skin/cape + classic/slim, authlib-injector launch, refresh; passwords are not saved.
@@ -121,8 +125,7 @@ jobs:
             - News cards, Buy as Gift, dead/fake buttons + placeholder copy removed; styling preserved; page copy/select/drag + browser shortcuts locked.
             - Shell-free commands, strict paths, archive checks, known cheat/malware marker blocking, concurrent-install counter protection. Not an antivirus.
             - Accurate asset/download counters; no retry/double counting; verified caches; atomic writes.
-            - Ten new wallpapers; optional wallpaper slideshow.
-            - Version 1.1.4.
+            - Version 1.1.5.
 
             Requires the Java runtime declared by each version. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

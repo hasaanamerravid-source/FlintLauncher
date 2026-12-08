@@ -2,15 +2,12 @@ import { createEffect, createSignal, Show } from "solid-js";
 import {
   checkingInstall,
   consoleOpen,
-  formatLastPlayed,
-  formatPlaytime,
   gameRunning,
   launchProgress,
   launching,
   openGameDir,
   openGameSubdir,
   playSelected,
-  playStatsFor,
   selectedInstalled,
   selectedVersion,
   setConsoleOpen,
@@ -32,16 +29,6 @@ function PlayTab() {
         <div class="hero-toolbar">
           <div class="hero-left">
             <VersionDropdown />
-            <div class="hero-history">
-              <Show when={playStatsFor(selectedVersion())} fallback={<span>Not played yet</span>}>
-                {(record) => (
-                  <span>
-                    Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
-                    {formatPlaytime(record().seconds)} played
-                  </span>
-                )}
-              </Show>
-            </div>
           </div>
 
           <div class="hero-center">
@@ -53,7 +40,6 @@ function PlayTab() {
               progress={launchProgress().percent}
               onClick={playSelected}
             />
-            <span class="hero-hint">Ctrl + Enter to launch</span>
           </div>
 
           <div class="hero-right">

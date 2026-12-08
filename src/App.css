@@ -888,30 +888,11 @@ input {
   min-width: 0;
 }
 
-.hero-history {
-  max-width: 34vw;
-  padding-left: 3px;
-  color: rgba(255, 255, 255, 0.72);
-  font-size: 9.5px;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .hero-center {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-}
-
-.hero-hint {
-  color: rgba(255, 255, 255, 0.58);
-  font-size: 8.5px;
-  letter-spacing: 0.04em;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
-  white-space: nowrap;
 }
 
 .hero-right {
@@ -1794,7 +1775,7 @@ input {
 .progress-fill {
   height: 100%;
   background: linear-gradient(90deg, var(--green), var(--green-light));
-  transition: width 0.2s ease;
+  transition: transform 200ms linear;
   box-shadow: 0 0 12px rgba(108, 195, 73, 0.3);
 }
 
@@ -3054,7 +3035,7 @@ button.btn--primary,
   bottom: 0;
   z-index: 1;
   background: linear-gradient(90deg, rgba(20, 95, 15, 0.55), rgba(44, 140, 30, 0.6));
-  transition: width 0.35s ease;
+  transition: transform 0.35s ease;
   pointer-events: none;
 }
 
@@ -3838,7 +3819,8 @@ kbd {
 .progress-track--bar .progress-fill {
   position: relative;
   overflow: hidden;
-  transition: width 200ms linear;
+  transform-origin: left;
+  transition: transform 200ms linear;
 }
 
 .installation-row,

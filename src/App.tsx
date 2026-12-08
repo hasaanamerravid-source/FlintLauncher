@@ -1,4 +1,4 @@
-import { ErrorBoundary, Match, onCleanup, onMount, Show, Switch, createEffect } from "solid-js";
+import { ErrorBoundary, lazy, Match, onCleanup, onMount, Show, Suspense, Switch, createEffect } from "solid-js";
 import {
   accentColor,
   checkJava,
@@ -9,8 +9,6 @@ import {
   fetchGameDir,
   fetchSystemMemory,
   initGameEvents,
-  launching,
-  playSelected,
   preloadWallpaper,
   reduceMotion,
   refreshGameStatus,
@@ -27,13 +25,16 @@ import type { Tab } from "./types";
 import Sidebar from "./components/Sidebar";
 import JavaTabs from "./components/JavaTabs";
 import PlayTab from "./components/PlayTab";
-import InstallationsTab from "./components/InstallationsTab";
-import ModsTab from "./components/ModsTab";
-import SkinsTab from "./components/SkinsTab";
-import PatchNotesTab from "./components/PatchNotesTab";
-import SettingsTab from "./components/SettingsTab";
-import WhatsNewTab from "./components/WhatsNewTab";
-import InstallDialog from "./components/InstallDialog";
+
+// Lazy-load non-Play pages + dialogs; the home screen stays instant and the
+// initial JS bundle stays small. Solid renders fallbacks only on first open.
+const InstallationsTab = lazy(() => import("./components/InstallationsTab"));
+const ModsTab = lazy(() => import("./components/ModsTab"));
+const SkinsTab = lazy(() => import("./components/SkinsTab"));
+const PatchNotesTab = lazy(() => import("./components/PatchNotesTab"));
+const SettingsTab = lazy(() => import("./components/SettingsTab"));
+const WhatsNewTab = lazy(() => import("./components/WhatsNewTab"));
+const InstallDialog = lazy(() => import("./components/InstallDialog"));
 import DownloadBar from "./components/DownloadBar";
 import GameConsole from "./components/GameConsole";
 import Toast from "./components/Toast";
@@ -181,12 +182,6 @@ function App() {
         return;
       }
       if (!modifier) return;
-      if (event.key === "Enter") {
-        if (isTyping(event.target)) return;
-        event.preventDefault();
-        if (!launching()) void playSelected();
-        return;
-      }
       if (event.key === "`") {
         event.preventDefault();
         setConsoleOpen(!consoleOpen());
@@ -254,29 +249,31 @@ function App() {
                 </div>
               )}
             >
-              <Switch>
-                <Match when={currentTab() === "play"}>
-                  <PlayTab />
-                </Match>
-                <Match when={currentTab() === "installations"}>
-                  <InstallationsTab />
-                </Match>
-                <Match when={currentTab() === "mods"}>
-                  <ModsTab />
-                </Match>
-                <Match when={currentTab() === "skins"}>
-                  <SkinsTab />
-                </Match>
-                <Match when={currentTab() === "patch-notes"}>
-                  <PatchNotesTab />
-                </Match>
-                <Match when={currentTab() === "settings"}>
-                  <SettingsTab />
-                </Match>
-                <Match when={currentTab() === "whats-new"}>
-                  <WhatsNewTab />
-                </Match>
-              </Switch>
+              <Suspense fallback={<div class="page" />}>
+                <Switch>
+                  <Match when={currentTab() === "play"}>
+                    <PlayTab />
+                  </Match>
+                  <Match when={currentTab() === "installations"}>
+                    <InstallationsTab />
+                  </Match>
+                  <Match when={currentTab() === "mods"}>
+                    <ModsTab />
+                  </Match>
+                  <Match when={currentTab() === "skins"}>
+                    <SkinsTab />
+                  </Match>
+                  <Match when={currentTab() === "patch-notes"}>
+                    <PatchNotesTab />
+                  </Match>
+                  <Match when={currentTab() === "settings"}>
+                    <SettingsTab />
+                  </Match>
+                  <Match when={currentTab() === "whats-new"}>
+                    <WhatsNewTab />
+                  </Match>
+                </Switch>
+              </Suspense>
             </ErrorBoundary>
           </div>
         </main>

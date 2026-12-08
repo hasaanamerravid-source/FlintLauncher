@@ -40,7 +40,11 @@ function PlayButton(props: PlayButtonProps) {
       <Show when={props.launching || props.running}>
         <span
           class="play-button-progress"
-          style={{ width: `${Math.max(4, Math.min(100, props.progress ?? 0))}%` }}
+          style={{
+            width: "100%",
+            transform: `scaleX(${Math.max(4, Math.min(100, props.progress ?? 0)) / 100})`,
+            "transform-origin": "left",
+          }}
         />
       </Show>
       <Show when={props.launching || props.checking} fallback={<span>{label()}</span>}>
