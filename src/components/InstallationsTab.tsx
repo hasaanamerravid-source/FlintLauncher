@@ -551,9 +551,9 @@ function InstallationsTab() {
             onClose={() => setConfirmRepair(null)}
           >
             <p class="install-state-text">
-              The version folder is cleared and this version is reinstalled. Shared libraries,
-              assets, worlds, and other installed versions are not touched. Files already on disk
-              that match are reused.
+              FlintLauncher re-checks this version's files and re-downloads only what is missing or
+              corrupt. Shared libraries, assets, worlds, and other installed versions are not
+              touched.
             </p>
             <div class="modal-actions">
               <button

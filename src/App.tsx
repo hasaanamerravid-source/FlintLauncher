@@ -160,15 +160,26 @@ function App() {
       document.removeEventListener("keydown", onLockKeyDown, true);
     });
 
-    // Local-only startup: load accounts, the game directory, Java detection,
-    // and whichever versions are already on disk. No network, no downloads.
+    // Local-only startup: load accounts, the game directory, and whichever
+    // versions are already on disk. No network, no downloads.
     void reloadProfiles();
     void fetchGameDir();
-    void checkJava();
-    void fetchSystemMemory();
     void refreshGameStatus();
     void refreshInstalledVersions();
-    preloadWallpaper(wallpaper());
+    // Java detection spawns a JVM and physical-memory lookup can shell out on
+    // Windows; both are slow and only needed once you install, launch or open
+    // Settings. Run them when the window is idle so first paint stays quick.
+    const defer = (job: () => void) => {
+      const idle = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+        .requestIdleCallback;
+      if (idle) idle(job, { timeout: 2500 });
+      else globalThis.setTimeout(job, 1200);
+    };
+    defer(() => {
+      void checkJava();
+      void fetchSystemMemory();
+      preloadWallpaper(wallpaper());
+    });
 
     const onKeyDown = (event: KeyboardEvent) => {
       // A dialog owns the keyboard while it is open (Enter, Escape, Tab).

@@ -18,26 +18,40 @@ pub const MICROSOFT_SCOPE: &str = "XboxLive.signin offline_access";
 
 pub fn microsoft_client_id(explicit: Option<String>) -> Result<String, String> {
     let explicit = explicit.map(|value| value.trim().to_string());
-    if let Some(id) = explicit.filter(|value| !value.is_empty()) {
-        return Ok(id);
+    let resolved = if let Some(id) = explicit.filter(|value| !value.is_empty()) {
+        Some(id)
+    } else {
+        let from_env = ["FLINT_MS_CLIENT_ID", "MICROSOFT_CLIENT_ID", "MSA_CLIENT_ID"]
+            .iter()
+            .filter_map(|var| std::env::var(var).ok())
+            .map(|value| value.trim().to_string())
+            .find(|value| !value.is_empty());
+        from_env.or_else(|| {
+            (!MICROSOFT_CLIENT_ID_DEFAULT.is_empty())
+                .then(|| MICROSOFT_CLIENT_ID_DEFAULT.to_string())
+        })
+    };
+    let Some(id) = resolved else {
+        return Err(
+            "Microsoft login needs an Azure application (client) ID. Open Settings → Accounts \
+             for step-by-step setup, then paste the Application (client) ID (or set \
+             FLINT_MS_CLIENT_ID)."
+                .to_string(),
+        );
+    };
+    // Azure application ids are GUIDs. Catching a pasted secret or URL here
+    // gives a useful message instead of a generic sign-in failure.
+    let is_guid = id.len() == 36
+        && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+        && id.split('-').map(str::len).eq([8, 4, 4, 4, 12]);
+    if !is_guid {
+        return Err(
+            "That Microsoft client ID is not valid. Use the Application (client) ID from the \
+             Azure app registration overview; it looks like 00000000-0000-0000-0000-000000000000."
+                .to_string(),
+        );
     }
-    for var in ["FLINT_MS_CLIENT_ID", "MICROSOFT_CLIENT_ID", "MSA_CLIENT_ID"] {
-        if let Ok(value) = std::env::var(var) {
-            let value = value.trim().to_string();
-            if !value.is_empty() {
-                return Ok(value);
-            }
-        }
-    }
-    if !MICROSOFT_CLIENT_ID_DEFAULT.is_empty() {
-        return Ok(MICROSOFT_CLIENT_ID_DEFAULT.to_string());
-    }
-    Err(
-        "Microsoft login needs an Azure application (client) ID. Register an app for personal \
-         Microsoft accounts, grant it XboxLive.signin + offline_access, and paste the client ID \
-         in Settings → Accounts (or set FLINT_MS_CLIENT_ID)."
-            .to_string(),
-    )
+    Ok(id)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -626,6 +640,22 @@ pub async fn elyby_authenticate(
             .ok()
             .and_then(|value| json_str(&value, "errorMessage").map(|s| s.to_string()))
             .unwrap_or_else(|| format!("HTTP {}", status));
+        if message.to_ascii_lowercase().contains("two factor") {
+            return Err(
+                "This Ely.by account uses two-factor authentication. Enter the 6-digit code from your authenticator app and sign in again."
+                    .to_string(),
+            );
+        }
+        if message.to_ascii_lowercase().contains("invalid credentials") {
+            return Err(format!(
+                "Ely.by rejected that username or password{}. Check both and try again.",
+                if totp.is_some() {
+                    " (or the 2FA code)"
+                } else {
+                    ""
+                }
+            ));
+        }
         return Err(format!("Ely.by login failed: {}", message));
     }
     let value: Value =
@@ -660,12 +690,31 @@ pub async fn elyby_authenticate(
     })
 }
 
+/// Check whether an Ely.by access token is still accepted.
+pub async fn elyby_validate(client: &reqwest::Client, access_token: &str) -> bool {
+    if access_token.is_empty() {
+        return false;
+    }
+    match client
+        .post(format!("{}/auth/validate", ELYBY_AUTH_SERVER))
+        .json(&serde_json::json!({ "accessToken": access_token }))
+        .send()
+        .await
+    {
+        Ok(response) => response.status().is_success(),
+        Err(_) => true, // Network failure is not proof of an invalid session.
+    }
+}
+
 /// Validate + refresh an Ely.by access token. Returns a refreshed token.
 pub async fn elyby_refresh(
     client: &reqwest::Client,
     access_token: &str,
     client_token: &str,
 ) -> Result<String, String> {
+    if access_token.is_empty() {
+        return Err("Ely.by session is missing. Sign in again.".to_string());
+    }
     let response = client
         .post(format!("{}/auth/refresh", ELYBY_AUTH_SERVER))
         .json(&serde_json::json!({
@@ -697,24 +746,37 @@ pub struct SkinInfo {
     pub model: String,
 }
 
-/// Current skin + cape for an Ely.by player. Falls back to the conventional
-/// `/skins/<name>.png` location when the metadata endpoint has no answer.
+/// Current skin + cape for an Ely.by player.
+///
+/// The skin server reports texture URLs over plain `http://`, which the
+/// launcher webview blocks as insecure content, so they are upgraded to
+/// `https://`. A player with no skin gets no URL at all: the old
+/// `/skins/<name>.png` fallback returned 404 and rendered a broken image.
 pub async fn elyby_skin_info(client: &reqwest::Client, name: &str) -> Result<SkinInfo, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("No profile name.".to_string());
     }
-    let conventional = format!("{}/skins/{}.png", ELYBY_SKINS_SERVER, name);
     let url = format!("{}/textures/{}", ELYBY_SKINS_SERVER, name);
-    let value: Option<Value> = match client.get(&url).send().await {
-        Ok(response) if response.status().is_success() => response.json::<Value>().await.ok(),
-        _ => None,
+    let (value, reachable): (Option<Value>, bool) = match client.get(&url).send().await {
+        Ok(response) if response.status().is_success() => {
+            (response.json::<Value>().await.ok(), true)
+        }
+        Ok(_) => (None, true),
+        Err(_) => (None, false),
     };
     let skin_obj = value.as_ref().and_then(|value| value.get("SKIN"));
-    let skin_url = skin_obj
+    let mut skin_url = skin_obj
         .and_then(|skin| json_str(skin, "url"))
-        .map(|s| s.to_string())
-        .or(Some(conventional));
+        .map(secure_url);
+    if skin_url.is_none() && !reachable {
+        // Offline or skin server unreachable: the conventional location is a
+        // reasonable guess, still forced to HTTPS.
+        skin_url = Some(secure_url(format!(
+            "{}/skins/{}.png",
+            ELYBY_SKINS_SERVER, name
+        )));
+    }
     let model = skin_obj
         .and_then(|skin| skin.get("metadata"))
         .and_then(|meta| json_str(meta, "model"))
@@ -724,12 +786,22 @@ pub async fn elyby_skin_info(client: &reqwest::Client, name: &str) -> Result<Ski
         .as_ref()
         .and_then(|value| value.get("CAPE"))
         .and_then(|cape| json_str(cape, "url"))
-        .map(|s| s.to_string());
+        .map(secure_url);
     Ok(SkinInfo {
         url: skin_url,
         cape_url,
         model,
     })
+}
+
+/// Texture URLs must be HTTPS; the webview refuses mixed content.
+fn secure_url(url: impl Into<String>) -> String {
+    let url = url.into();
+    if let Some(rest) = url.strip_prefix("http://") {
+        format!("https://{}", rest)
+    } else {
+        url
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -282,11 +282,24 @@ function SettingsTab() {
             <strong>Performance JVM flags</strong>
             <span>Apply tested G1GC flags to reduce stutter. Safe for vanilla and modded.</span>
           </div>
-          <ToggleSwitch
-            checked={optimizeJvm()}
-            onChange={updateOptimizeJvm}
-            label="Performance JVM flags"
-          />
+          <div class="settings-inline settings-inline--tight">
+            <button
+              type="button"
+              class="btn btn--small btn--ghost"
+              onClick={() => {
+                updateOptimizeJvm(true);
+                setMemoryMb(2048);
+                showToast("Performance settings restored to defaults.", "success");
+              }}
+            >
+              Reset
+            </button>
+            <ToggleSwitch
+              checked={optimizeJvm()}
+              onChange={updateOptimizeJvm}
+              label="Performance JVM flags"
+            />
+          </div>
         </div>
 
         <div class="settings-inline settings-inline--between">
@@ -537,10 +550,44 @@ function SettingsTab() {
               <ExternalLink size={13} />
             </button>
           </div>
-          <p class="field-hint">
-            Register an app for personal Microsoft accounts with XboxLive.signin + offline_access,
-            then paste the application (client) ID. Can also be set with FLINT_MS_CLIENT_ID.
-          </p>
+          <details class="setup-steps">
+            <summary>How to get a client ID</summary>
+            <ol>
+              <li>
+                Open the{" "}
+                <button
+                  type="button"
+                  class="link-button"
+                  onClick={() => openExternal("https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade")}
+                >
+                  Azure app registrations
+                  <ExternalLink size={12} />
+                </button>{" "}
+                and choose <strong>New registration</strong>.
+              </li>
+              <li>
+                Supported account types: <strong>Personal Microsoft accounts</strong> (or
+                “Accounts in any org directory and personal Microsoft accounts”).
+              </li>
+              <li>
+                Platform: <strong>Mobile and desktop applications</strong>. Enable the public
+                client flow for device-code sign-in.
+              </li>
+              <li>
+                API permissions: <strong>XboxLive.signin</strong> (Xbox Live) and{" "}
+                <strong>offline_access</strong>.
+              </li>
+              <li>
+                Copy the <strong>Application (client) ID</strong> from the app overview into the
+                field above. You can also set <code>FLINT_MS_CLIENT_ID</code> before starting the
+                launcher.
+              </li>
+            </ol>
+            <p class="field-hint">
+              Microsoft sign-in also requires a Minecraft: Java Edition purchase on the same
+              account.
+            </p>
+          </details>
         </div>
       </section>
 
@@ -550,11 +597,6 @@ function SettingsTab() {
           <p>Move around the launcher without the mouse.</p>
         </div>
         <div class="shortcut-list">
-          <div class="shortcut-row">
-            <span>Launch or install the selected version</span>
-            <kbd>Ctrl</kbd>
-            <kbd>Enter</kbd>
-          </div>
           <div class="shortcut-row">
             <span>Show or hide the game console</span>
             <kbd>Ctrl</kbd>

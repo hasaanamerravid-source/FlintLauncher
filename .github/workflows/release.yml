@@ -102,30 +102,32 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** (1.1.5): **official Minecraft Deep Freeze artwork**, cleaner Play screen, Ely.by + Microsoft, separate per-version instances, a better mod library, cleaner UI, security hardening, reliable downloads, more wallpapers, and verified repair.
+            **FlintLauncher v__VERSION__** (1.1.6): a from-scratch GUI redesign, working Ely.by skins + clearer errors, faster startup, safer launches, and official Deep Freeze wallpapers.
+
+            **Redesign**
+            - New hand-written design system across every page: dark high-contrast shell, real type hierarchy, consistent buttons, inputs, cards, tabs, dialogs, toggles, download bar and console.
+            - The accent color now drives primary actions, active tabs, focus rings and progress.
+            - No utility framework and no dead styles.
+
+            **Ely.by**
+            - Skin/cape URLs upgraded from http:// to HTTPS (the webview blocked them).
+            - No broken 404 skin image for players without a skin.
+            - 2FA + invalid-password errors say what to do; expired sessions are reported before launch.
+
+            **Performance + reliability**
+            - Java detection and memory lookup deferred + cached; blocking spawns and folder scans moved off the async runtime.
+            - Code-split non-Play pages and the install dialog.
+            - Double-launch guard, RAM clamped to physical memory, full-disk `.part` cleanup.
+            - Last selected version is restored after restart.
+
+            **Accounts + instances + mods**
+            - Offline, Ely.by and Microsoft accounts; classic/slim skins, capes, PNG upload; guided Azure setup.
+            - Per-version instances for mods, saves, config, packs, screenshots and logs.
+            - Modrinth-only mods with verification, dependencies, updates and conservative safety scans. Not an antivirus.
+            - Incomplete installs are listed and repaired in place.
 
             **Wallpapers**
-            - The ten added backgrounds are replaced with official **Mojang Studios** **Deep Freeze** update artwork + screenshots, re-framed to 1920×1080; still 26 total; optional slideshow.
-            - Play tab: removed the `Ctrl + Enter to launch` hint and left-side last-played clutter.
-
-            **Accounts + skins**
-            - Ely.by sign-in (optional 2FA), skin/cape + classic/slim, authlib-injector launch, refresh; passwords are not saved.
-            - Microsoft device-code sign-in, Xbox Live + XSTS + Minecraft, refresh, skin display + PNG upload, classic/slim; requires an Azure client ID.
-            - Offline accounts remain; no silent "Player" account.
-
-            **Instances**
-            - Every version has its own `instances/<version>/mods`, saves, config, resourcepacks, shaderpacks, screenshots and logs; versions/libraries/assets stay shared.
-            - Better version list: incomplete installs shown + repairable, loader repair in place, correct loader labels, instance folders.
-
-            **Mods**
-            - Modrinth-only library; SHA-1 verification; required dependencies; no duplicates; enable/disable; update checks + updates; filters; sort; per-project progress; concurrent installs; conservative safety scans.
-            - CurseForge API + key removed.
-
-            **Cleaner + safer + downloads**
-            - News cards, Buy as Gift, dead/fake buttons + placeholder copy removed; styling preserved; page copy/select/drag + browser shortcuts locked.
-            - Shell-free commands, strict paths, archive checks, known cheat/malware marker blocking, concurrent-install counter protection. Not an antivirus.
-            - Accurate asset/download counters; no retry/double counting; verified caches; atomic writes.
-            - Version 1.1.5.
+            - Official Mojang Deep Freeze artwork; 26 total; optional slideshow.
 
             Requires the Java runtime declared by each version. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

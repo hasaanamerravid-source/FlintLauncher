@@ -12,6 +12,7 @@ import {
   profile,
   profiles,
   setActiveProfile,
+  setCurrentTab,
   updateMicrosoftClientId,
 } from "../store";
 import type { Profile } from "../types";
@@ -328,6 +329,16 @@ function AccountMenu(props: AccountMenuProps) {
                 />
                 <button type="submit" class="btn btn--primary" disabled={microsoftBusy()}>
                   {microsoftBusy() ? "Waiting for Microsoft…" : "Sign in with Microsoft"}
+                </button>
+                <button
+                  type="button"
+                  class="link-button"
+                  onClick={() => {
+                    props.onClose();
+                    setCurrentTab("settings");
+                  }}
+                >
+                  How to get a client ID
                 </button>
               </div>
               <Show when={microsoftUserCode()}>

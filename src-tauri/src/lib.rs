@@ -1358,75 +1358,81 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
     // opening the launcher cannot start downloads. Incomplete installs are
     // listed (flagged) instead of hidden, so they can be repaired or removed.
     let game_dir = state.game_dir.read().await.clone();
-    let dir = versions_dir(&game_dir);
-    let mut out: Vec<Version> = Vec::new();
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
+    // Directory scans and per-version file reads are blocking work; keep them
+    // off the async runtime so startup commands never queue behind them.
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = versions_dir(&game_dir);
+        let mut out: Vec<Version> = Vec::new();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let id = entry.file_name().to_string_lossy().to_string();
+                if !valid_version_id(&id) {
+                    continue;
+                }
+                let fully_installed = is_version_fully_installed(Path::new(&game_dir), &id);
+                let json_path = path.join(format!("{}.json", id));
+                let raw = fs::read_to_string(&json_path).unwrap_or_default();
+                let parsed = serde_json::from_str::<Value>(&raw).ok();
+                let type_field = parsed
+                    .as_ref()
+                    .and_then(|x| x.get("type"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("release")
+                    .to_string();
+                let release_time = parsed
+                    .as_ref()
+                    .and_then(|x| x.get("releaseTime"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let time = parsed
+                    .as_ref()
+                    .and_then(|x| x.get("time"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let loader_info = parse_loader_version_id(&id);
+                let loader = loader_info
+                    .as_ref()
+                    .map(|(_, loader, _)| loader.clone())
+                    .unwrap_or_else(|| "vanilla".to_string());
+                let base_version = loader_info.as_ref().map(|(base, _, _)| base.clone());
+                let loader_version = loader_info.as_ref().map(|(_, _, version)| version.clone());
+                out.push(Version {
+                    id,
+                    type_field,
+                    url: String::new(),
+                    time,
+                    release_time,
+                    incomplete: !fully_installed,
+                    loader,
+                    base_version,
+                    loader_version,
+                });
             }
-            let id = entry.file_name().to_string_lossy().to_string();
-            if !valid_version_id(&id) {
-                continue;
-            }
-            let fully_installed = is_version_fully_installed(Path::new(&game_dir), &id);
-            let json_path = path.join(format!("{}.json", id));
-            let raw = fs::read_to_string(&json_path).unwrap_or_default();
-            let parsed = serde_json::from_str::<Value>(&raw).ok();
-            let type_field = parsed
-                .as_ref()
-                .and_then(|x| x.get("type"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("release")
-                .to_string();
-            let release_time = parsed
-                .as_ref()
-                .and_then(|x| x.get("releaseTime"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            let time = parsed
-                .as_ref()
-                .and_then(|x| x.get("time"))
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .to_string();
-            let loader_info = parse_loader_version_id(&id);
-            let loader = loader_info
-                .as_ref()
-                .map(|(_, loader, _)| loader.clone())
-                .unwrap_or_else(|| "vanilla".to_string());
-            let base_version = loader_info.as_ref().map(|(base, _, _)| base.clone());
-            let loader_version = loader_info.as_ref().map(|(_, _, version)| version.clone());
-            out.push(Version {
-                id,
-                type_field,
-                url: String::new(),
-                time,
-                release_time,
-                incomplete: !fully_installed,
-                loader,
-                base_version,
-                loader_version,
-            });
         }
-    }
-    out.sort_by(|a, b| {
-        // Total-order key: entries with a timestamp first, then newest first,
-        // then numeric version, then the raw id as a deterministic tie-break.
-        // Mixing timestamped and timestamp-free entries in one comparator can
-        // produce cycles (and a panic in Rust's sort), so this never branches
-        // on which fields happen to be present. Incomplete installs stay in the
-        // list but sort last unless they are newer.
-        a.release_time
-            .is_empty()
-            .cmp(&b.release_time.is_empty())
-            .then_with(|| b.release_time.cmp(&a.release_time))
-            .then_with(|| compare_versions(&b.id, &a.id))
-            .then_with(|| b.id.cmp(&a.id))
-    });
-    Ok(out)
+        out.sort_by(|a, b| {
+            // Total-order key: entries with a timestamp first, then newest first,
+            // then numeric version, then the raw id as a deterministic tie-break.
+            // Mixing timestamped and timestamp-free entries in one comparator can
+            // produce cycles (and a panic in Rust's sort), so this never branches
+            // on which fields happen to be present. Incomplete installs stay in the
+            // list but sort last unless they are newer.
+            a.release_time
+                .is_empty()
+                .cmp(&b.release_time.is_empty())
+                .then_with(|| b.release_time.cmp(&a.release_time))
+                .then_with(|| compare_versions(&b.id, &a.id))
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        out
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Recognize `<base>-<loader>-<loader_version>` ids created by this launcher.
@@ -1847,7 +1853,7 @@ async fn launch_game(
     }
     // Refresh online session tokens when possible (best effort; stored tokens
     // are used if refresh is unavailable). Tokens are never logged.
-    let _ = refresh_profile_auth(state.inner().clone(), &request.profile_id).await;
+    refresh_profile_auth(state.inner().clone(), &request.profile_id).await?;
 
     // Resolve the selected profile. Unknown profiles are an error rather than
     // silently launching as "Player".
@@ -2015,7 +2021,11 @@ async fn launch_game(
     let classpath = classpath_entries.join(separator);
     let width = request.width.unwrap_or(854);
     let height = request.height.unwrap_or(480);
-    let max_memory = request.max_memory.unwrap_or(2048).max(512);
+    // Keep at least 1 GB for the OS. Asking for more than physical RAM makes
+    // the JVM fail late or makes the whole machine thrash.
+    let requested_memory = request.max_memory.unwrap_or(2048).max(512);
+    let memory_ceiling = ((system_memory_mb() as i64 - 1024).max(512)) as i32;
+    let max_memory = requested_memory.min(memory_ceiling);
 
     let assets_name = detail.assets.clone().unwrap_or_default();
     // Pre-1.6 versions read assets from a flat folder instead of the hashed
@@ -2597,6 +2607,27 @@ fn java_binary() -> PathBuf {
 }
 
 fn detect_java_major() -> Option<u32> {
+    // Java detection spawns a JVM, which is slow on Windows (antivirus scans
+    // each new process). Cache the answer briefly so startup's several checks
+    // share one process instead of paying for each.
+    static CACHE: std::sync::Mutex<Option<(std::time::Instant, Option<u32>)>> =
+        std::sync::Mutex::new(None);
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+    if let Ok(guard) = CACHE.lock() {
+        if let Some((at, value)) = *guard {
+            if at.elapsed() < TTL {
+                return value;
+            }
+        }
+    }
+    let detected = detect_java_major_uncached();
+    if let Ok(mut guard) = CACHE.lock() {
+        *guard = Some((std::time::Instant::now(), detected));
+    }
+    detected
+}
+
+fn detect_java_major_uncached() -> Option<u32> {
     let mut command = hidden_command(java_binary());
     command.arg("-version");
     #[cfg(target_os = "windows")]
@@ -2925,6 +2956,11 @@ pub struct JavaStatus {
 /// Reads the machine's physical memory. Used to bound the RAM slider instead of
 /// offering an impossible allocation. Falls back to a conservative 8 GB.
 fn system_memory_mb() -> u64 {
+    static CACHE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(system_memory_mb_uncached)
+}
+
+fn system_memory_mb_uncached() -> u64 {
     #[cfg(target_os = "linux")]
     {
         if let Ok(text) = fs::read_to_string("/proc/meminfo") {
@@ -2982,14 +3018,16 @@ async fn check_java_installed(
     state: tauri::State<'_, Arc<AppState>>,
     version_id: Option<String>,
 ) -> Result<JavaStatus, String> {
-    let required = match version_id {
-        Some(id) => {
-            let game_dir = state.game_dir.read().await.clone();
-            required_java_major(&game_dir, &id)
-        }
-        None => DEFAULT_JAVA_MAJOR,
-    };
-    let detected = detect_java_major();
+    let game_dir = state.game_dir.read().await.clone();
+    let (required, detected) = tauri::async_runtime::spawn_blocking(move || {
+        let required = match version_id {
+            Some(id) => required_java_major(&game_dir, &id),
+            None => DEFAULT_JAVA_MAJOR,
+        };
+        (required, detect_java_major())
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     Ok(JavaStatus {
         installed: detected.is_some_and(|major| major >= required),
         detected_major: detected,
@@ -3562,7 +3600,10 @@ async fn download_file(
                 // Only discard it when it is provably wrong.
                 let corrupt = error.contains("integrity check")
                     || error.contains("wrong size")
-                    || error.contains("larger than expected");
+                    || error.contains("larger than expected")
+                    // A full disk leaves a truncated part file that can never
+                    // resume to a valid download; drop it.
+                    || error.to_ascii_lowercase().contains("no space left");
                 if corrupt {
                     let _ = fs::remove_file(&temp_path);
                 }
@@ -5195,23 +5236,23 @@ async fn upsert_account(
 
 /// Best-effort session refresh for online profiles. Never logs token contents;
 /// failures leave the stored (possibly still valid) tokens untouched.
-async fn refresh_profile_auth(state: Arc<AppState>, profile_id: &str) {
+async fn refresh_profile_auth(state: Arc<AppState>, profile_id: &str) -> Result<(), String> {
     // Read current profiles; skip silently when unreadable.
     let path = {
         let dir = state.game_dir.read().await;
         profiles_path(&dir)
     };
     let Ok(text) = fs::read_to_string(&path) else {
-        return;
+        return Ok(());
     };
     let Ok(mut profiles) = serde_json::from_str::<Vec<Profile>>(&text) else {
-        return;
+        return Ok(());
     };
     let Some(index) = profiles
         .iter()
         .position(|p| p.id == profile_id || p.name == profile_id)
     else {
-        return;
+        return Ok(());
     };
     let snapshot = profiles[index].clone();
 
@@ -5219,15 +5260,15 @@ async fn refresh_profile_auth(state: Arc<AppState>, profile_id: &str) {
         "microsoft" => {
             let Some(refresh_token) = snapshot.refresh_token.clone().filter(|t| !t.is_empty())
             else {
-                return;
+                return Ok(());
             };
             let Ok(client_id) = auth::microsoft_client_id(snapshot.client_id.clone()) else {
-                return;
+                return Ok(());
             };
             let Ok(account) =
                 auth::microsoft_refresh(&state.http, &client_id, &refresh_token).await
             else {
-                return;
+                return Ok(());
             };
             let profile = &mut profiles[index];
             profile.access_token = Some(account.access_token);
@@ -5248,20 +5289,33 @@ async fn refresh_profile_auth(state: Arc<AppState>, profile_id: &str) {
         }
         "ely" => {
             let Some(access_token) = snapshot.access_token.clone().filter(|t| !t.is_empty()) else {
-                return;
+                return Err(
+                    "This Ely.by account has no saved session. Open Accounts and sign in again."
+                        .to_string(),
+                );
             };
             let client_token = snapshot.client_id.clone().unwrap_or_default();
-            let Ok(refreshed) =
-                auth::elyby_refresh(&state.http, &access_token, &client_token).await
-            else {
-                return;
-            };
-            let profile = &mut profiles[index];
-            profile.access_token = Some(refreshed);
-            let _ = persist_profiles(state.clone(), profiles).await;
+            match auth::elyby_refresh(&state.http, &access_token, &client_token).await {
+                Ok(refreshed) => {
+                    let profile = &mut profiles[index];
+                    profile.access_token = Some(refreshed);
+                    let _ = persist_profiles(state.clone(), profiles).await;
+                }
+                Err(_) => {
+                    // Distinguish an expired session (must sign in again) from
+                    // a network outage (keep the stored token and try anyway).
+                    if !auth::elyby_validate(&state.http, &access_token).await {
+                        return Err(
+                            "Your Ely.by session expired. Open Accounts, sign in with Ely.by again, then press PLAY."
+                                .to_string(),
+                        );
+                    }
+                }
+            }
         }
         _ => {}
     }
+    Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -5305,7 +5359,7 @@ async fn microsoft_refresh_profile(
     state: tauri::State<'_, Arc<AppState>>,
     profile_id: String,
 ) -> Result<Vec<Profile>, String> {
-    refresh_profile_auth(state.inner().clone(), &profile_id).await;
+    let _ = refresh_profile_auth(state.inner().clone(), &profile_id).await;
     list_profiles(state).await
 }
 

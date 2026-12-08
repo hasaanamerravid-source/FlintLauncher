@@ -5,40 +5,44 @@ import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
+    title: "Redesigned interface",
+    text: "A new hand-written design system: a calm high-contrast dark shell with stronger type hierarchy and consistent buttons, inputs, cards, tabs, dialogs, toggles, download and console surfaces. Your accent color now drives primary actions, active tabs, focus rings and progress.",
+  },
+  {
+    title: "Ely.by actually works",
+    text: "Ely.by returns skin and cape URLs over http://, which the launcher blocked; they are upgraded to HTTPS now. Players without a skin no longer get a broken image, 2FA and password errors explain the fix, and an expired session is caught before launch instead of failing in-game.",
+  },
+  {
+    title: "Faster startup",
+    text: "Java detection and memory lookup are deferred to idle time and cached in Rust; slow process spawns and folder scans no longer block other startup work. Pages you have not opened are loaded on demand.",
+  },
+  {
+    title: "Safer launches",
+    text: "Fast double-clicks can no longer start two launches, requested RAM is clamped to what the computer has, and a full disk no longer leaves a broken partial download behind.",
+  },
+  {
+    title: "Guided Microsoft setup",
+    text: "Settings explains how to register the Azure app step by step, and an obviously malformed client ID is rejected with a message that says what a valid one looks like.",
+  },
+  {
+    title: "Remembers your version",
+    text: "The last selected Minecraft version is restored after a restart or crash.",
+  },
+  {
     title: "Official Deep Freeze wallpapers",
-    text: "The ten added backgrounds are replaced with official Mojang artwork for the Minecraft Deep Freeze update — key art, promo, Frozen Steve, icy scenery, and new-feature shots. Still 26 sharp backgrounds; optional slideshow included.",
+    text: "The ten added backgrounds are official Mojang artwork for the Deep Freeze update. Still 26 sharp backgrounds; optional slideshow included.",
   },
   {
-    title: "Cleaner Play screen",
-    text: "Removed the `Ctrl + Enter to launch` hint, the left-side last-played / not-played clutter, and the `Ctrl+Enter` launch shortcut. Launching, version selection, playtime elsewhere, and other shortcuts are unchanged.",
+    title: "Accounts + skins",
+    text: "Offline, Ely.by and Microsoft accounts, classic/slim skin rendering, cape display, skin upload for Microsoft and per-account switching.",
   },
   {
-    title: "Faster current stack",
-    text: "Same Tauri + SolidJS + Rust app; lazy-load non-Play pages + install dialog, transform-only progress animation, leaner wallpapers, and verified release optimizations. No features removed.",
+    title: "Per-version instances",
+    text: "Every installed version keeps its own mods, worlds, config, resource packs, shader packs, screenshots and logs. Versions, libraries and assets stay shared.",
   },
   {
-    title: "Ely.by accounts + skins",
-    text: "Sign in with Ely.by (username/email + password, optional 2FA), pick up your skin, cape and classic/slim model, refresh from Ely.by, and launch with authlib-injector. Passwords are never saved.",
-  },
-  {
-    title: "Microsoft accounts",
-    text: "Device-code Microsoft sign-in with Xbox Live + XSTS + Minecraft services, session refresh, profile skin display, PNG skin upload (classic/slim), and account removal. Requires an Azure app client ID.",
-  },
-  {
-    title: "Separate per-version instances",
-    text: "Every installed version gets its own mods, worlds, config, resource packs, shader packs, screenshots and logs. Versions, libraries and assets stay shared.",
-  },
-  {
-    title: "Better mod library",
-    text: "Modrinth-only, verified SHA-1, required dependencies, no duplicate project versions, enable/disable/delete, filters, sorting, update checks, updates, per-project progress, and conservative safety scanning. CurseForge API + key removed.",
-  },
-  {
-    title: "Better version management",
-    text: "Incomplete installs are listed and repairable, loader repair re-runs in place without deleting first, verified cached files are reused, loader labels are correct, per-instance folders are openable.",
-  },
-  {
-    title: "Reliable downloads",
-    text: "Asset progress counts real completed bytes + files, failed attempts do not inflate, retries are not double counted, Log4j + loader caches are verified, totals are saturating.",
+    title: "Better mods + versions",
+    text: "Modrinth-only mods with SHA-1 verification, dependencies, updates and conservative safety scans. Incomplete installs are listed and repairable in place with correct loader labels.",
   },
 ];
 

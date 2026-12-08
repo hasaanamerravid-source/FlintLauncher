@@ -25,6 +25,17 @@
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
+## What changed in 1.1.6
+
+- **Redesigned interface.** A new hand-written design system: a calm high-contrast dark shell, stronger type hierarchy, consistent buttons, inputs, cards, tabs, dialogs, toggles and download/console surfaces. The accent color now drives primary actions, active tabs, focus rings and progress, and every page was restyled against one set of tokens. No utility framework.
+- **Ely.by fixes.** Skin and cape texture URLs are upgraded to HTTPS (the webview was blocking Ely.by's plain `http://` URLs as insecure content), players without a skin no longer get a broken 404 image, 2FA and bad-password errors say exactly what to do, and an expired Ely.by session is reported before launch instead of starting a game that can't authenticate.
+- **Faster startup.** Java detection and physical-memory lookup are deferred until the window is idle and cached in the backend; blocking process spawns and version-folder scans no longer occupy the async runtime. Non-Play pages and the install dialog are already code-split.
+- **Safer launches.** A synchronous in-flight guard stops double launches from fast clicks, requested memory is clamped to physical RAM, and a failed download caused by a full disk no longer leaves an unusable `.part` file.
+- **Microsoft setup guidance.** Settings now walks through registering the Azure app (account type, platform, permissions, where the client ID lives), and an obviously malformed client ID is rejected with a useful message.
+- **Account + UI persistence.** The last selected version is remembered across restarts, and the console already caps its buffer at 600 lines with a Clear action.
+- **Play cleanup.** The `Ctrl + Enter to launch` hint and left-side last-played clutter are gone, and the `Ctrl+Enter` shortcut was removed in 1.1.5.
+- Version bumped to **1.1.6**.
+
 ## What changed in 1.1.5
 
 - **Official Deep Freeze wallpapers.** The ten backgrounds added in v1.1.4 are replaced with official **Mojang Studios** artwork for the Minecraft **Deep Freeze** update (Minecraft 26.4 / Bedrock 26.70): Deep Freeze key art + promo, Frozen Steve, Brittle Ice Crevice, Ice Crystals, Large Icicles, Grand Hall, Cold Sulfur Cubes, name reveal, and release art. Still 26 sharp Play-page backgrounds; optional slideshow included.
@@ -64,7 +75,7 @@ FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances,
 - The in-app console now always shows launcher messages (Java runtime, game folder, process start, exit code) as well as Minecraft stdout/stderr, so a failed launch is never an empty terminal. Log lines are batched to keep the UI responsive.
 - Fixed opening the game folder, version folder, and logs folder. These now use backend commands instead of the frontend opener scope, which was rejecting arbitrary paths.
 - The game directory can be changed with a native **Browse…** picker or a typed path. The folder is created and checked for write access, the choice is persisted, and installed versions, the selected version, profiles, and Java are refreshed immediately.
-- Downloads can be paused, resumed, or stopped from the bottom bar. Stopping removes temporary `.part` files and leaves the version marked as not installed; completed files are reused on retry.
+- Downloads can be paused, resumed, or stopped from the bottom bar. Stopping keeps the partial `.part` files so a retry resumes instead of starting over; completed files are always reused.
 - Redesigned the download bar around the Minecraft launcher look: grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
 - Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
 - Restyled the memory slider with a Minecraft-style track, block thumb, live value, and quick 2/4/8/16 GB presets. The default accent is now Minecraft green.

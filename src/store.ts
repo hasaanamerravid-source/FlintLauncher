@@ -42,7 +42,7 @@ import coldSulfurCubesWallpaper from "./assets/images/wallpaper-cold-sulfur-cube
 import deepFreezeNameRevealWallpaper from "./assets/images/wallpaper-deep-freeze-name-reveal.jpg";
 import deepFreezePromoWallpaper from "./assets/images/wallpaper-deep-freeze-promo.jpg";
 
-export const APP_VERSION = "1.1.5";
+export const APP_VERSION = "1.1.6";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -86,7 +86,29 @@ export const [isAuthenticated, setIsAuthenticated] = createSignal(false);
 export const [profile, setProfile] = createSignal<Profile | null>(null);
 export const [profiles, setProfiles] = createSignal<Profile[]>([]);
 export const [installedVersions, setInstalledVersions] = createSignal<McVersion[]>([]);
-export const [selectedVersion, setSelectedVersion] = createSignal<string>(DEFAULT_VERSION_ID);
+const SELECTED_VERSION_KEY = "flint-selected-version";
+
+function loadSelectedVersion(): string {
+  try {
+    return localStorage.getItem(SELECTED_VERSION_KEY) || DEFAULT_VERSION_ID;
+  } catch {
+    return DEFAULT_VERSION_ID;
+  }
+}
+
+const [selectedVersionSignal, setSelectedVersionSignal] =
+  createSignal<string>(loadSelectedVersion());
+export const selectedVersion = selectedVersionSignal;
+
+/** Persist the last version so a restart or crash returns to it. */
+export function setSelectedVersion(versionId: string) {
+  setSelectedVersionSignal(versionId);
+  try {
+    localStorage.setItem(SELECTED_VERSION_KEY, versionId);
+  } catch {
+    /* storage can be unavailable; selection still works this session */
+  }
+}
 export const [selectedInstalled, setSelectedInstalled] = createSignal(false);
 export const [checkingInstall, setCheckingInstall] = createSignal(false);
 export const [currentTab, setCurrentTab] = createSignal<Tab>("play");
@@ -1214,7 +1236,22 @@ export async function playSelected() {
   await launchVersion(selectedVersion());
 }
 
+// Synchronous in-flight guard: two fast clicks both pass an `if
+// (launching())` check while the first launch is still awaiting, and would
+// start two launches.
+let launchInFlight = false;
+
 export async function launchVersion(versionId: string) {
+  if (launchInFlight) return;
+  launchInFlight = true;
+  try {
+    await launchVersionInner(versionId);
+  } finally {
+    launchInFlight = false;
+  }
+}
+
+async function launchVersionInner(versionId: string) {
   if (launching()) return;
   if (gameRunning()) {
     showToast("Minecraft is already running. Close the game before starting another instance.", "info");

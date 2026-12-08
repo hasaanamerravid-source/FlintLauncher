@@ -26,7 +26,6 @@ function SkinsTab() {
     if (!active) return steve;
     if (active.skin_url) return active.skin_url;
     if (active.avatar) return active.avatar;
-    if (kind() === "Ely.by") return `https://skinsystem.ely.by/skins/${active.name}.png`;
     return steve;
   };
   const profileVariant = () =>
