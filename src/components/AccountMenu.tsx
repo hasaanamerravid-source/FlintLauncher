@@ -1,4 +1,4 @@
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import {
   accountKind,
   addElybyAccount,
@@ -16,7 +16,7 @@ import {
 } from "../store";
 import type { Profile } from "../types";
 import { Check, Close, Plus, Trash } from "./Icons";
-import Modal, { hasOpenModal } from "./Modal";
+import Modal, { beginDialog, endDialog, FOCUSABLE, isTopDialog } from "./Modal";
 import steve from "../assets/images/steve.png";
 
 interface AccountMenuProps {
@@ -47,13 +47,48 @@ function AccountMenu(props: AccountMenuProps) {
   const [pendingDelete, setPendingDelete] = createSignal<Profile | null>(null);
   const [deleting, setDeleting] = createSignal(false);
 
-  onMount(() => {
+  // This menu is positioned inside the sidebar rather than using the shared
+  // Modal, so give it the same dialog behaviour: focus moves in, Tab stays
+  // inside, Escape closes it, and focus returns to the trigger.
+  let panel: HTMLDivElement | undefined;
+  createEffect(() => {
+    if (!props.open) return;
+    const token = beginDialog();
+    const restore =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    const focusables = () =>
+      panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
+    queueMicrotask(() => focusables()[0]?.focus());
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && props.open && !pendingDelete() && !hasOpenModal())
+      if (!isTopDialog(token)) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
         props.onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const list = focusables();
+      if (list.length === 0) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener("keydown", onKeyDown);
-    onCleanup(() => document.removeEventListener("keydown", onKeyDown));
+    onCleanup(() => {
+      document.removeEventListener("keydown", onKeyDown);
+      endDialog(token);
+      if (restore?.isConnected) restore.focus();
+    });
   });
 
   async function submitOffline(event: Event) {
@@ -139,7 +174,13 @@ function AccountMenu(props: AccountMenuProps) {
     <>
       <Show when={props.open}>
         <div class="menu-backdrop" onClick={props.onClose} />
-        <div class="account-menu account-menu--wide" role="dialog" aria-modal="true" aria-label="Accounts">
+        <div
+          class="account-menu account-menu--wide"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Accounts"
+          ref={panel}
+        >
           <div class="account-menu-head">
             <span>ACCOUNTS</span>
             <button type="button" class="icon-button" onClick={props.onClose} aria-label="Close">
@@ -249,6 +290,7 @@ function AccountMenu(props: AccountMenuProps) {
                   type="password"
                   value={elyPassword()}
                   placeholder="Password"
+                  aria-label="Ely.by password"
                   autocomplete="current-password"
                   onInput={(event) => setElyPassword(event.currentTarget.value)}
                 />
@@ -256,6 +298,7 @@ function AccountMenu(props: AccountMenuProps) {
                   class="text-input"
                   value={elyTotp()}
                   placeholder="2FA code (if enabled)"
+                  aria-label="Ely.by two-factor code"
                   autocomplete="one-time-code"
                   inputmode="numeric"
                   onInput={(event) => setElyTotp(event.currentTarget.value)}

@@ -27,7 +27,7 @@ import {
 } from "../store";
 import type { McVersion } from "../types";
 import Modal from "./Modal";
-import { Folder, Plus, Trash } from "./Icons";
+import { Folder, Plus, Refresh, Trash } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
 
 const ICON_CHOICES = ["⛏️", "🌍", "🎮", "🧱", "🐉", "🌿"];
@@ -247,9 +247,10 @@ function InstallationsTab() {
                 type="button"
                 class="icon-button"
                 title="Rescan the versions folder"
+                aria-label="Rescan the versions folder"
                 onClick={() => void refreshInstalledVersions()}
               >
-                ↻
+                <Refresh size={15} />
               </button>
             </div>
           </div>
@@ -261,7 +262,12 @@ function InstallationsTab() {
             when={visibleInstalled().length > 0}
             fallback={
               <div class="empty-state empty-state--compact">
-                <p class="empty-state-text">No installations match “{listSearch()}”.</p>
+                <p class="empty-state-text">
+                  No installations match “{listSearch()}”.{" "}
+                  <button type="button" class="link-button" onClick={() => setListSearch("")}>
+                    Clear search
+                  </button>
+                </p>
               </div>
             }
           >
@@ -270,99 +276,106 @@ function InstallationsTab() {
                 const stats = () => playStatsFor(version.id);
                 return (
                   <div class="installation-row">
-                <button
-                  type="button"
-                  class="installation-icon-button"
-                  title="Change icon"
-                  onClick={() => {
-                    const current = installationIcons()[version.id] || "🌿";
-                    const idx = ICON_CHOICES.indexOf(current);
-                    const next = ICON_CHOICES[(idx + 1) % ICON_CHOICES.length];
-                    setInstallationIcon(version.id, next);
-                  }}
-                >
-                  {installationIcons()[version.id] || (
-                    <img class="installation-icon" src={grassIcon} alt="" />
-                  )}
-                </button>
-                <div class="installation-copy">
-                  <div class="installation-name">{versionLabel(version.id)}</div>
-                  <div class="installation-meta">
-                    Minecraft {version.id} · {typeName(version.type, version.id)}
-                    <Show when={version.incomplete}>
-                      {" "}
-                      <span class="tag-chip incomplete-chip">Incomplete</span>
-                    </Show>
-                    <Show when={stats()}>
-                      {(record) => (
-                        <span class="installation-history">
-                          {" "}
-                          · Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
-                          {formatPlaytime(record().seconds)} played
-                        </span>
+                    <button
+                      type="button"
+                      class="installation-icon-button"
+                      title="Change icon"
+                      aria-label={`Change icon for ${versionLabel(version.id)}`}
+                      onClick={() => {
+                        const current = installationIcons()[version.id] || "🌿";
+                        const idx = ICON_CHOICES.indexOf(current);
+                        const next = ICON_CHOICES[(idx + 1) % ICON_CHOICES.length];
+                        setInstallationIcon(version.id, next);
+                      }}
+                    >
+                      {installationIcons()[version.id] || (
+                        <img class="installation-icon" src={grassIcon} alt="" />
                       )}
-                    </Show>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  class="icon-button installation-folder"
-                  title="Open version folder"
-                  aria-label="Open version folder"
-                  onClick={() => openVersionDir(version.id)}
-                >
-                  <Folder size={17} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-button installation-folder"
-                  title="Open per-version instance folder (mods, worlds, configs…)"
-                  aria-label="Open per-version instance folder"
-                  onClick={() => void openInstanceDir(version.id)}
-                >
-                  <Folder size={17} />
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--small btn--ghost installation-repair"
-                  title="Re-check files and redownload anything missing or corrupt"
-                  disabled={gameRunning()?.version_id === version.id}
-                  onClick={() => setConfirmRepair(version)}
-                >
-                  Verify / Repair
-                </button>
-                <button
-                  type="button"
-                  class="icon-button icon-button--danger"
-                  title={
-                    gameRunning()?.version_id === version.id
-                      ? "Close Minecraft before removing this version"
-                      : "Uninstall this version"
-                  }
-                  disabled={gameRunning()?.version_id === version.id}
-                  onClick={() => setConfirmUninstall(version)}
-                >
-                  <Trash size={16} />
-                </button>
-                <button
-                  type="button"
-                  class="btn btn--play"
-                  disabled={
-                    version.incomplete ||
-                    (launching() && selectedVersion() === version.id) ||
-                    Boolean(gameRunning())
-                  }
-                  onClick={() => launchVersion(version.id)}
-                  title={version.incomplete ? "Incomplete install; run Verify / Repair first" : undefined}
-                >
-                  {gameRunning()?.version_id === version.id
-                    ? "RUNNING"
-                    : launching() && selectedVersion() === version.id
-                      ? "…"
-                      : version.incomplete
-                        ? "INCOMPLETE"
-                        : "PLAY"}
-                </button>
+                    </button>
+                    <div class="installation-copy">
+                      <div class="installation-name">{versionLabel(version.id)}</div>
+                      <div class="installation-meta">
+                        Minecraft {version.id} · {typeName(version.type, version.id)}
+                        <Show when={version.incomplete}>
+                          {" "}
+                          <span class="tag-chip incomplete-chip">Incomplete</span>
+                        </Show>
+                        <Show when={stats()}>
+                          {(record) => (
+                            <span class="installation-history">
+                              {" "}
+                              · Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
+                              {formatPlaytime(record().seconds)} played
+                            </span>
+                          )}
+                        </Show>
+                      </div>
+                    </div>
+                    <div class="installation-actions">
+                      <button
+                        type="button"
+                        class="icon-button installation-folder"
+                        title="Open version folder"
+                        aria-label="Open version folder"
+                        onClick={() => openVersionDir(version.id)}
+                      >
+                        <Folder size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button installation-folder"
+                        title="Open per-version instance folder (mods, worlds, configs…)"
+                        aria-label="Open per-version instance folder"
+                        onClick={() => void openInstanceDir(version.id)}
+                      >
+                        <Folder size={17} />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--small btn--ghost installation-repair"
+                        title="Re-check files and redownload anything missing or corrupt"
+                        disabled={gameRunning()?.version_id === version.id}
+                        onClick={() => setConfirmRepair(version)}
+                      >
+                        Verify / Repair
+                      </button>
+                      <button
+                        type="button"
+                        class="icon-button icon-button--danger"
+                        title={
+                          gameRunning()?.version_id === version.id
+                            ? "Close Minecraft before removing this version"
+                            : "Uninstall this version"
+                        }
+                        disabled={gameRunning()?.version_id === version.id}
+                        onClick={() => setConfirmUninstall(version)}
+                      >
+                        <Trash size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn--play"
+                        disabled={
+                          version.incomplete ||
+                          (launching() && selectedVersion() === version.id) ||
+                          Boolean(gameRunning())
+                        }
+                        onClick={() => launchVersion(version.id)}
+                        title={
+                          version.incomplete
+                            ? "Incomplete install; run Verify / Repair first"
+                            : undefined
+                        }
+                      >
+                        {gameRunning()?.version_id === version.id
+                          ? "RUNNING"
+                          : launching() && selectedVersion() === version.id
+                            ? "…"
+                            : version.incomplete
+                              ? "INCOMPLETE"
+                              : "PLAY"}
+                      </button>
+                    </div>
                   </div>
                 );
               }}
@@ -406,6 +419,7 @@ function InstallationsTab() {
             <input
               class="text-input"
               placeholder="Search versions…"
+              aria-label="Search Minecraft versions"
               value={search()}
               onInput={(e) => setSearch(e.currentTarget.value)}
             />
@@ -442,8 +456,11 @@ function InstallationsTab() {
 
           <Show when={loader() !== "vanilla"}>
             <div class="field">
-              <label class="field-label">BASE MINECRAFT VERSION</label>
+              <label class="field-label" for="base-version">
+                BASE MINECRAFT VERSION
+              </label>
               <select
+                id="base-version"
                 class="text-input"
                 value={baseVersion()}
                 onChange={(e) => setBaseVersion(e.currentTarget.value)}
@@ -454,12 +471,15 @@ function InstallationsTab() {
               </select>
             </div>
             <div class="field">
-              <label class="field-label">{loader().toUpperCase()} VERSION</label>
+              <label class="field-label" for="loader-version">
+                {loader().toUpperCase()} VERSION
+              </label>
               <Show
                 when={!loadingLoaders()}
                 fallback={<p class="field-hint">Loading loader versions…</p>}
               >
                 <select
+                  id="loader-version"
                   class="text-input"
                   value={loaderVersion()}
                   onChange={(e) => setLoaderVersion(e.currentTarget.value)}

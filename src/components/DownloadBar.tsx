@@ -74,7 +74,7 @@ function DownloadBar() {
             }}
           >
             <img src={grassIcon} alt="" />
-            <span class="download-pill-label">{installLabel()}</span>
+            <span class="download-pill-label" title={installLabel()}>{installLabel()}</span>
             <span class="download-pill-percent">
               {installRunning() ? `${Math.round(percent())}%` : installDone() ? "READY" : "ERROR"}
             </span>
@@ -97,6 +97,16 @@ function DownloadBar() {
           "download-bar--paused": installPaused(),
         }}
       >
+        {/* Announce completion/failure without interrupting reading. */}
+        <span class="sr-only" role="status" aria-live="polite">
+          {installRunning()
+            ? ""
+            : installError()
+              ? `Download failed. ${installError()?.summary ?? ""}`
+              : installDone()
+                ? `${installLabel()} is ready.`
+                : ""}
+        </span>
         <div class="download-bar-icon">
           <Show when={installDone() && !installRunning()} fallback={<img src={grassIcon} alt="" />}>
             <Check size={18} />
@@ -107,7 +117,7 @@ function DownloadBar() {
           <div class="download-bar-head">
             <div class="download-bar-heading">
               <span class="download-bar-eyebrow">MINECRAFT JAVA EDITION</span>
-              <span class="download-bar-title">{installLabel()}</span>
+              <span class="download-bar-title" title={installLabel()}>{installLabel()}</span>
             </div>
             <span class="download-bar-percent">
               {installRunning()
@@ -130,14 +140,22 @@ function DownloadBar() {
               "progress-track--paused": installPaused(),
             }}
             role="progressbar"
+            aria-label={installLabel()}
             aria-valuemin="0"
             aria-valuemax="100"
             aria-valuenow={Math.round(percent())}
+            aria-valuetext={`${Math.round(percent())}% — ${message()}`}
           >
             <div class="progress-fill" style={{ width: `${percent()}%` }} />
           </div>
           <div class="download-bar-meta">
-            <span class="download-bar-message">{message()}</span>
+            <span
+              class="download-bar-message"
+              classList={{ "download-bar-message--error": Boolean(installError()) && !installRunning() }}
+              title={installError()?.summary ?? message()}
+            >
+              {installError() && !installRunning() ? (installError()?.summary ?? "") : message()}
+            </span>
             <Show when={installRunning() && installProgress().total > 0 && !installPaused()}>
               <span class="download-bar-stats">
                 {formatBytes(installProgress().current)} / {formatBytes(installProgress().total)}
@@ -146,9 +164,6 @@ function DownloadBar() {
               </span>
             </Show>
           </div>
-          <Show when={installError()}>
-            <p class="download-bar-error">{installError()?.summary}</p>
-          </Show>
         </div>
 
         <div class="download-bar-actions">

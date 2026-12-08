@@ -1,4 +1,4 @@
-import { Show } from "solid-js";
+import { createEffect, createSignal, Show } from "solid-js";
 import {
   checkingInstall,
   consoleOpen,
@@ -25,9 +25,7 @@ function PlayTab() {
   return (
     <section class="play-page">
       <div class="hero-art">
-        <Show when={wallpaperSrc()} keyed>
-          {(src) => <img class="hero-bg hero-bg--fade" src={src} alt="" decoding="async" />}
-        </Show>
+        <WallpaperFade src={wallpaperSrc()} />
         <div class="hero-shade" />
         <img class="hero-logo" src={javaEditionLogo} alt="Minecraft: Java Edition" />
 
@@ -97,3 +95,50 @@ function PlayTab() {
 }
 
 export default PlayTab;
+
+
+/** Scoped crossfade between wallpapers: two stacked layers, only opacity
+ * transitions, nothing animates on first mount or on Play. */
+function WallpaperFade(props: { src: string | null }) {
+  const [under, setUnder] = createSignal<string | null>(props.src);
+  const [over, setOver] = createSignal<string | null>(props.src);
+  const [fadeIn, setFadeIn] = createSignal(false);
+  let first = true;
+  let clearTimer: number | undefined;
+
+  createEffect(() => {
+    const next = props.src;
+    if (first) {
+      first = false;
+      setUnder(next);
+      setOver(next);
+      return;
+    }
+    if (!next || next === over()) return;
+    setUnder(over());
+    setOver(next);
+    setFadeIn(false);
+    requestAnimationFrame(() => requestAnimationFrame(() => setFadeIn(true)));
+    if (clearTimer) clearTimeout(clearTimer);
+    clearTimer = window.setTimeout(() => setUnder(over()), 320);
+  });
+
+  const overOpacity = () => (fadeIn() || under() === over() ? "1" : "0");
+
+  return (
+    <>
+      <Show when={under()}>{(src) => <img class="hero-bg" src={src()} alt="" decoding="async" />}</Show>
+      <Show when={over()}>
+        {(src) => (
+          <img
+            class="hero-bg hero-bg-over"
+            src={src()}
+            alt=""
+            decoding="async"
+            style={{ opacity: overOpacity() }}
+          />
+        )}
+      </Show>
+    </>
+  );
+}

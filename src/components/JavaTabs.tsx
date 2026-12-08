@@ -21,6 +21,7 @@ function JavaTabs() {
               type="button"
               class="java-tab"
               classList={{ "java-tab--active": currentTab() === tab.id }}
+              aria-current={currentTab() === tab.id ? "page" : undefined}
               onClick={() => setCurrentTab(tab.id)}
             >
               {tab.label}

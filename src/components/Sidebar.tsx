@@ -61,7 +61,9 @@ function Sidebar() {
           type="button"
           class="game-item"
           classList={{ "game-item--active": currentTab() !== "settings" && currentTab() !== "whats-new" }}
-          aria-current={currentTab() === "play" ? "page" : undefined}
+          aria-current={
+            currentTab() !== "settings" && currentTab() !== "whats-new" ? "page" : undefined
+          }
           onClick={() => setCurrentTab("play")}
         >
           <img class="game-icon game-icon--pixel" src={grassIcon} alt="" />

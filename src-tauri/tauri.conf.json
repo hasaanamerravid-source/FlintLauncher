@@ -32,8 +32,8 @@
     "homepage": "https://github.com/hasaanamerravid-source/FlintLauncher",
     "copyright": "Copyright \u00a9 2026 FlintLauncher contributors",
     "category": "Game",
-    "shortDescription": "An offline-first Minecraft: Java Edition launcher.",
-    "longDescription": "FlintLauncher is an unofficial Minecraft: Java Edition launcher with offline profiles, explicit downloads, and signed self-updates. It is not affiliated with Mojang Studios or Microsoft.",
+    "shortDescription": "A Minecraft: Java Edition launcher with offline, Ely.by, and Microsoft accounts.",
+    "longDescription": "FlintLauncher is an unofficial Minecraft: Java Edition launcher with offline, Ely.by, and Microsoft accounts, per-version instances, a Modrinth mod library, explicit verified downloads, and signed self-updates. It is not affiliated with Mojang Studios or Microsoft.",
     "license": "MIT",
     "createUpdaterArtifacts": true,
     "icon": [

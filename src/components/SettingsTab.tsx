@@ -386,13 +386,15 @@ function SettingsTab() {
                   classList={{ "color-swatch--active": accentColor() === color }}
                   style={{ background: color }}
                   onClick={() => updateAccentColor(color)}
-                  aria-label={color}
+                  aria-label={`Accent ${color}`}
+                  aria-pressed={accentColor() === color}
                 />
               )}
             </For>
             <input
               type="color"
               class="color-picker"
+              aria-label="Custom accent color"
               value={accentColor()}
               onInput={(e) => updateAccentColor(e.currentTarget.value)}
             />
@@ -401,7 +403,7 @@ function SettingsTab() {
         <div class="settings-inline settings-inline--between">
           <div class="status-copy">
             <strong>Reduce motion</strong>
-            <span>Disable animations for power saving.</span>
+            <span>Turn off animations and transitions across the launcher.</span>
           </div>
           <ToggleSwitch checked={reduceMotion()} onChange={updateReduceMotion} label="Reduce motion" />
         </div>

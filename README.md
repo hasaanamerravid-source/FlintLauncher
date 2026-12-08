@@ -7,7 +7,7 @@
 <h1 align="center">FlintLauncher</h1>
 
 <p align="center">
-  An offline-first launcher for <strong>Minecraft: Java Edition</strong>, built with Tauri 2, Rust, SolidJS, and Vite.
+  A launcher for <strong>Minecraft: Java Edition</strong> with offline, Ely.by, and Microsoft accounts, built with Tauri 2, Rust, SolidJS, and Vite.
 </p>
 
 > **Fan project.** FlintLauncher is not affiliated with Mojang Studios or Microsoft. Minecraft is a trademark of Mojang Synergies AB. Game assets belong to their respective owners; see [Assets and licenses](#assets-and-licenses).
@@ -42,7 +42,7 @@ FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances,
 
 ## What changed in 1.0.6
 
-- **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page cross-fades between backgrounds and shows last-played time and total playtime for the selected version.
+- **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page shows last-played time and total playtime for the selected version.
 - **Faster, resumable downloads.** Interrupted downloads now keep their `.part` file and continue with an HTTP Range request instead of restarting the file from zero. Stop still leaves completed files reusable.
 - **Security fix for Log4Shell (CVE-2021-44228).** Every launch adds `-Dlog4j2.formatMsgNoLookups=true`, `-Dlog4j2.disable.jndi=true`, and `-Djava.rmi.server.useCodebaseOnly=true`. This protects Minecraft 1.7–1.18.1 and is harmless on modern versions.
 - **Smarter console.** Filter by All / Game / Launcher / Errors, follow the tail automatically, jump back to the latest line, toggle wrapping, see the line count, and save the console to `logs/` with one click.
@@ -73,7 +73,7 @@ FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances,
 | Pressing **Download & install** | Downloads the version manifest, client jar, libraries, natives, asset index, and assets from Mojang. |
 | Pressing **PLAY** | None. Launches from local files. |
 | Pressing **Check for updates** | Reads `latest.json` from GitHub Releases. |
-| News, Realms, and external links | Opens the page in your browser. |
+| Account, skin, patch-note, and project links | Opens the page in your browser. |
 
 Installs can be several hundred megabytes. Files that are already complete are reused, so retrying after a failure does not start over.
 
@@ -159,26 +159,29 @@ src/
   App.css                 Design system and layout
   store.ts                Reactive state and Tauri command wrappers
   types.ts                Shared TypeScript types
-  data/news.ts            Local news card content
   components/
     Sidebar.tsx           Brand, account bar, Java Edition entry, tools
     AccountMenu.tsx       Offline + Ely.by + Microsoft accounts + delete confirmation
     JavaTabs.tsx          Java Edition section tabs
-    PlayTab.tsx           Hero, version selector, PLAY/INSTALL, news cards
+    PlayTab.tsx           Hero, version selector, PLAY/INSTALL, playtime
     VersionDropdown.tsx   Version picker with install status
     PlayButton.tsx        PLAY / INSTALL / LAUNCHING button
-    InstallDialog.tsx     Confirmation, progress, and failure details
-    InstallationsTab.tsx  Installed versions and new-installation picker
+    InstallDialog.tsx     Install confirmation and failure details
+    InstallationsTab.tsx  Installed versions, instance folders, repair
+    ModsTab.tsx           Modrinth search, install, updates, enable/disable
+    SkinsTab.tsx          Skin rendering, Ely.by + Microsoft + offline
+    SkinPreview.tsx       Classic/slim skin figure renderer
+    DownloadBar.tsx       Overall download progress and controls
+    GameConsole.tsx       Live launcher and game output
     Modal.tsx             Shared dialog
     UpdateButton.tsx      Signed self-update flow
     SettingsTab.tsx       Game directory, memory, Java, accounts, updates
-    RealmsTab.tsx         Realms information (official launcher only)
-    SkinsTab.tsx          Skin rendering, Ely.by + Microsoft + offline
-    PatchNotesTab.tsx     Local release notes
+    PatchNotesTab.tsx     Mojang patch notes
     WhatsNewTab.tsx       Launcher release notes
-  assets/images/          Hero, news art, game icons, Java Edition logo
+  assets/images/          Wallpapers, hero art, game icons, Java Edition logo
   assets/fonts/           Noto Sans and Press Start 2P
-scripts/curl-install.js   Minimal npm replacement for sandboxed builds
+src-tauri/src/auth.rs     Microsoft device code, Ely.by, authlib-injector
+src-tauri/src/security.rs Mod safety scan and counter helpers
 .github/workflows/        Cross-platform release workflow
 ```
 
@@ -190,18 +193,24 @@ scripts/curl-install.js   Minimal npm replacement for sandboxed builds
 | `list_versions` | Scan local `versions/` folders. | No |
 | `is_version_installed` | Check for the client jar, version JSON, and asset index. | No |
 | `get_version_detail` | Read an installed version JSON. | No |
-| `list_profiles` / `save_profiles` | Read/write offline profiles. | No |
+| `list_profiles` / `save_profiles` | Read/write profiles. | No |
 | `create_offline_profile` / `login_offline` | Create a local profile with a UUID. | No |
+| `elyby_login` / `elyby_refresh_skin` / `elyby_skin` | Ely.by sign-in, token refresh, skin and cape lookup. | Yes, explicit |
+| `microsoft_login_start` / `microsoft_login_poll` | Microsoft device-code sign-in. | Yes, explicit |
+| `microsoft_refresh_profile` / `microsoft_refresh_skin` / `microsoft_upload_skin` | Refresh session and read or upload a skin. | Yes, explicit |
 | `launch_game` | Build arguments, extract natives, and spawn Java. | No |
 | `check_java_installed` | Report the detected and required Java major versions and the binary path. | No |
 | `system_memory` | Report installed physical memory for the RAM slider. | No |
-| `open_game_subdir` | Create and open worlds, screenshots, resource packs, shader packs, mods, or logs. | No |
+| `open_game_subdir` / `open_instance_dir` | Create and open instance subfolders (mods, saves, logs, …). | No |
 | `save_console_log` | Write the in-app console to a timestamped file in `logs/`. | No |
 | `fetch_versions` | Fetch Mojang's version manifest. | Yes, explicit |
-| `install_version` | Download, verify, and install a version. | Yes, explicit |
+| `install_version` / `repair_version` / `install_loader_version` | Download, verify, install, or repair a version. | Yes, explicit |
+| `pause_install` / `resume_install` / `cancel_install` | Control the active install. | No |
+| `search_mods` / `install_mod` / `update_mod` / `check_mod_updates` | Modrinth search, install, and update checks. | Yes, explicit |
+| `list_mods_dir` / `set_mod_enabled` / `delete_mod` / `scan_mods` | Manage installed mods and run the safety scan. | No |
 | `restart_app` | Restart after applying an update. | No |
 
-`install_version` is the only command that downloads game files. The frontend calls it exclusively from the confirmation dialog.
+Downloads only start from an explicit user action: the install confirmation, a mod install or update, an account sign-in, or a refresh/repair the user requested. Opening the launcher only reads local files.
 
 ## CI and releases
 

@@ -39,6 +39,7 @@ function formatDownloads(value: number) {
 }
 
 function formatSize(bytes: number) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
@@ -49,6 +50,7 @@ function ModsTab() {
   const [loading, setLoading] = createSignal(false);
   const [searched, setSearched] = createSignal(false);
   const [installError, setInstallError] = createSignal("");
+  const [installErrorDetails, setInstallErrorDetails] = createSignal("");
   const [instanceVersion, setInstanceVersion] = createSignal(selectedVersion());
   const [gameVersion, setGameVersion] = createSignal("");
   const [loader, setLoader] = createSignal("fabric");
@@ -104,6 +106,7 @@ function ModsTab() {
   async function runSearch() {
     if (loading()) return;
     setInstallError("");
+    setInstallErrorDetails("");
     setSearched(false);
     setLoading(true);
     try {
@@ -118,7 +121,8 @@ function ModsTab() {
     } catch (e) {
       setResults([]);
       setSearched(true);
-      setInstallError(String(e));
+      setInstallError("Couldn't search Modrinth. Check your connection and try again.");
+      setInstallErrorDetails(String(e));
     } finally {
       setLoading(false);
     }
@@ -137,6 +141,7 @@ function ModsTab() {
     if (busyProjects().has(hit.id)) return; // per-project; other mods can install
     markBusy(hit.id, true);
     setInstallError("");
+    setInstallErrorDetails("");
     try {
       await installMod({
         projectId: hit.id,
@@ -145,7 +150,8 @@ function ModsTab() {
         instanceVersion: instanceVersion(),
       });
     } catch (e) {
-      setInstallError(String(e));
+      setInstallError("Couldn't install this mod. Check your connection and try again.");
+      setInstallErrorDetails(String(e));
     } finally {
       markBusy(hit.id, false);
     }
@@ -183,7 +189,8 @@ function ModsTab() {
         loader: loader(),
       }).catch(() => []);
     } catch (e) {
-      setInstallError(String(e));
+      setInstallError("Couldn't update this mod. Check your connection and try again.");
+      setInstallErrorDetails(String(e));
     } finally {
       markBusy(entry.project_id, false);
     }
@@ -294,6 +301,7 @@ function ModsTab() {
               class="text-input"
               type="search"
               placeholder="Search mods…"
+              aria-label="Search Modrinth mods"
               value={query()}
               onInput={(event) => setQuery(event.currentTarget.value)}
             />
@@ -311,7 +319,13 @@ function ModsTab() {
 
         <Show when={installError()}>
           <div class="inline-error" role="alert">
-            {installError()}
+            <p class="inline-error-summary">{installError()}</p>
+            <Show when={installErrorDetails()}>
+              <details class="error-details">
+                <summary>Details</summary>
+                <pre>{installErrorDetails()}</pre>
+              </details>
+            </Show>
           </div>
         </Show>
 
@@ -428,9 +442,28 @@ function ModsTab() {
               when={visibleInstalled().length > 0}
               fallback={
                 <p class="mods-hint">
-                  {installedMods().length === 0
-                    ? "No mods installed yet."
-                    : `No installed mods match “${installedQuery()}”. Clear the filter.`}
+                  <Show
+                    when={installedMods().length > 0}
+                    fallback={
+                      <>
+                        No mods installed. Search Modrinth above to add one.
+                      </>
+                    }
+                  >
+                    <Show
+                      when={installedQuery().trim()}
+                      fallback={<>No installed mods.</>}
+                    >
+                      No installed mods match “{installedQuery()}”.{" "}
+                      <button
+                        type="button"
+                        class="link-button"
+                        onClick={() => setInstalledQuery("")}
+                      >
+                        Clear filter
+                      </button>
+                    </Show>
+                  </Show>
                 </p>
               }
             >

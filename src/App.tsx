@@ -61,7 +61,7 @@ function App() {
 
   // Optional wallpaper slideshow: rotate through every available background.
   createEffect(() => {
-    if (!wallpaperSlideshow()) return;
+    if (!wallpaperSlideshow() || reduceMotion()) return;
     const list = WALLPAPERS;
     if (list.length === 0) return;
     const advance = () => {
@@ -96,7 +96,11 @@ function App() {
     const onSelectStart = (event: Event) => {
       if (!isTypingTarget(event.target)) event.preventDefault();
     };
-    const onContextMenu = (event: Event) => event.preventDefault();
+    // Keep the page locked, but let real form fields reach the OS context
+    // menu: Shift+F10 is the only keyboard route to paste and spellcheck.
+    const onContextMenu = (event: Event) => {
+      if (!isTypingTarget(event.target)) event.preventDefault();
+    };
     const onDragStart = (event: Event) => event.preventDefault();
     const onDrop = (event: Event) => event.preventDefault();
     const lockedKeys = new Set([

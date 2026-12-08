@@ -395,12 +395,15 @@ export function showToast(message: string, kind: ToastKind = "info") {
 
   const id = ++toastSeq;
   setToasts((previous) => [...previous.slice(-2), { id, message, kind }]);
+  // Errors stay until dismissed: they are the one toast a user must read and
+  // act on, and a 6-second timeout can outlast a screen reader announcement.
+  if (kind === "error") return;
   globalThis.setTimeout(
     () => {
       setToasts((previous) => previous.filter((item) => item.id !== id));
       if (recentToasts.get(message) === now) recentToasts.delete(message);
     },
-    kind === "error" ? 6500 : 4200,
+    4200,
   );
 }
 

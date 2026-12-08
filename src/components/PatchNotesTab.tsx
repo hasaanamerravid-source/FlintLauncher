@@ -106,7 +106,12 @@ function PatchNotesTab() {
                 {(note) => (
                   <article class="patch-card">
                     <div class="patch-card-head">
-                      <div class="patch-version-chip">{note.version || note.title}</div>
+                      <div
+                        class="patch-version-chip"
+                        title={note.version || note.title}
+                      >
+                        {note.version || note.title}
+                      </div>
                       <div class="patch-heading">
                         <h2>{note.title}</h2>
                         <span>

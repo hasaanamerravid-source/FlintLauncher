@@ -201,7 +201,7 @@ function GameConsole() {
                   }}
                 >
                   <span class="game-console-time">{line.time ?? ""}</span>
-                  {line.line}
+                  <span class="game-console-text">{line.line}</span>
                 </div>
               )}
             </For>

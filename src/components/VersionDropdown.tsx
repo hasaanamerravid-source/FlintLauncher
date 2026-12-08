@@ -16,6 +16,8 @@ function VersionDropdown() {
   const [open, setOpen] = createSignal(false);
   const [search, setSearch] = createSignal("");
   let root: HTMLDivElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  let filter: HTMLInputElement | undefined;
 
   const filteredOptions = createMemo(() => {
     const query = search().toLowerCase().trim();
@@ -33,7 +35,9 @@ function VersionDropdown() {
       if (root && !root.contains(event.target as Node)) setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape" || !open()) return;
+      setOpen(false);
+      trigger?.focus();
     };
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -52,14 +56,19 @@ function VersionDropdown() {
     <div class="version-dropdown" ref={root}>
       <button
         type="button"
+        ref={trigger}
         class="version-select"
+        title={selectedVersion()}
         classList={{ "version-select--open": open(), "version-select--checking": checkingInstall() }}
         onClick={() => {
           const next = !open();
           setOpen(next);
-          if (next) setSearch("");
+          if (next) {
+            setSearch("");
+            queueMicrotask(() => filter?.focus());
+          }
         }}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-expanded={open()}
       >
         <img class="version-icon" src={grassIcon} alt="" />
@@ -75,9 +84,10 @@ function VersionDropdown() {
       </button>
 
       <Show when={open()}>
-        <div class="version-menu" role="listbox" aria-label="Minecraft versions">
+        <div class="version-menu" aria-label="Minecraft versions">
           <div class="version-menu-head">SELECT A VERSION</div>
           <input
+            ref={filter}
             class="text-input version-search"
             type="search"
             placeholder="Filter versions…"
@@ -92,8 +102,7 @@ function VersionDropdown() {
                   type="button"
                   class="version-option"
                   classList={{ "version-option--active": option.id === selectedVersion() }}
-                  role="option"
-                  aria-selected={option.id === selectedVersion()}
+                  aria-current={option.id === selectedVersion() ? "true" : undefined}
                   onClick={() => choose(option.id)}
                 >
                   <img class="version-option-icon" src={grassIcon} alt="" />

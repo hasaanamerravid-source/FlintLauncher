@@ -2,7 +2,7 @@
   "name": "flintlauncher",
   "productName": "FlintLauncher",
   "version": "1.1.4",
-  "description": "An offline-first Minecraft: Java Edition launcher.",
+  "description": "A Minecraft: Java Edition launcher with offline, Ely.by, and Microsoft accounts.",
   "author": "FlintLauncher contributors",
   "homepage": "https://github.com/hasaanamerravid-source/FlintLauncher",
   "repository": {

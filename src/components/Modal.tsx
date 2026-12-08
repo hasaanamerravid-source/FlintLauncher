@@ -10,7 +10,7 @@ interface ModalProps {
   children: JSX.Element;
 }
 
-const FOCUSABLE =
+export const FOCUSABLE =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 // Stacking order of open dialogs. Escape and Tab must only affect the topmost
@@ -23,14 +23,30 @@ export function hasOpenModal(): boolean {
   return modalStack.length > 0;
 }
 
+/** Register a custom-positioned dialog (not the shared Modal) in the same
+ * stack, so Escape, Tab and global shortcuts behave identically. */
+export function beginDialog(): symbol {
+  const token = Symbol("dialog");
+  modalStack.push(token);
+  return token;
+}
+
+export function endDialog(token: symbol) {
+  const index = modalStack.lastIndexOf(token);
+  if (index !== -1) modalStack.splice(index, 1);
+}
+
+export function isTopDialog(token: symbol): boolean {
+  return modalStack[modalStack.length - 1] === token;
+}
+
 function Modal(props: ModalProps) {
   let panel: HTMLDivElement | undefined;
   let restore: HTMLElement | null = null;
   const titleId = createUniqueId();
 
   onMount(() => {
-    const token = Symbol("modal");
-    modalStack.push(token);
+    const token = beginDialog();
     restore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusables = () =>
       panel ? Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)) : [];
@@ -42,7 +58,7 @@ function Modal(props: ModalProps) {
     first?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (modalStack[modalStack.length - 1] !== token) return;
+      if (!isTopDialog(token)) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -65,10 +81,15 @@ function Modal(props: ModalProps) {
     document.addEventListener("keydown", onKeyDown);
     onCleanup(() => {
       document.removeEventListener("keydown", onKeyDown);
-      const index = modalStack.lastIndexOf(token);
-      if (index !== -1) modalStack.splice(index, 1);
-      // Restore focus only when this dialog was the one that had it.
-      if (modalStack.length === 0) restore?.focus?.();
+      endDialog(token);
+      // Return focus to the trigger, or to the dialog still underneath when
+      // the two were swapped and the original trigger is gone.
+      if (restore?.isConnected) {
+        restore.focus();
+      } else {
+        const remaining = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+        remaining?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+      }
     });
   });
 
