@@ -1168,22 +1168,6 @@ input {
   gap: 9px;
 }
 
-.gift-button {
-  height: 25px;
-  padding: 0 11px;
-  background: #f1eeea;
-  border: 1px solid #0b0b0b;
-  border-radius: 2px;
-  color: #121212;
-  font-size: 10.5px;
-  font-weight: 700;
-  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
-}
-
-.gift-button:hover {
-  background: #fff;
-}
-
 .hero-icon-button {
   width: 27px;
   height: 27px;
@@ -1202,98 +1186,6 @@ input {
 }
 
 /* News strip -------------------------------------------------------------- */
-
-.news-strip {
-  flex: 0 0 clamp(232px, calc(9.5vw + 130px), 318px);
-  height: clamp(232px, calc(9.5vw + 130px), 318px);
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 14px;
-  padding: 14px 22px 16px;
-  background: var(--content);
-  border-top: 1px solid #0d0c0c;
-  overflow: hidden;
-}
-
-.news-card {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 5px;
-  background: var(--card);
-  border: 2px solid #504a47;
-  border-radius: 1px;
-  overflow: hidden;
-  cursor: pointer;
-  transition: border-color 0.13s ease, transform 0.13s ease;
-}
-
-.news-card:hover {
-  border-color: #8c847e;
-  transform: translateY(-1px);
-}
-
-.news-card-cover {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  flex: none;
-  overflow: hidden;
-  border: 2px solid #6a645f;
-  background: #111010;
-}
-
-.news-card-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.news-card-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 7px 4px 0;
-}
-
-.news-card-title {
-  color: #f3efec;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.news-card-teaser {
-  color: #b4ada8;
-  font-size: 10px;
-  line-height: 1.4;
-  margin: 3px 0 6px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.news-card-cta {
-  margin-top: auto;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: var(--green);
-  color: #0d1609;
-  font-family: var(--pixel);
-  font-size: 6.5px;
-  letter-spacing: 0.4px;
-}
-
-.news-card:hover .news-card-cta {
-  background: var(--green-hover);
-}
 
 /* ------------------------------------------------------------------------- */
 /* Generic page chrome                                                       */
@@ -1669,23 +1561,6 @@ input {
   gap: 8px;
   margin-top: 16px;
   flex-wrap: wrap;
-}
-
-.news-modal-image {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border: 2px solid #5a5450;
-  margin-bottom: 13px;
-}
-
-.news-modal-copy {
-  color: #c1bab5;
-  font-size: 11.5px;
-  line-height: 1.7;
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2984,18 +2859,6 @@ input {
 /* ------------------------------------------------------------------------- */
 
 @media (max-width: 1240px) {
-  .news-strip {
-    gap: 10px;
-    padding: 12px 14px 14px;
-  }
-
-  .news-card-title {
-    font-size: 11.5px;
-  }
-
-  .news-card-teaser {
-    font-size: 9.5px;
-  }
 
   .page {
     padding: 22px 22px 30px;
@@ -3007,16 +2870,6 @@ input {
 }
 
 @media (max-height: 780px) {
-  .news-strip {
-    flex-basis: 216px;
-    height: 216px;
-    padding-top: 10px;
-    padding-bottom: 12px;
-  }
-
-  .news-card-teaser {
-    display: none;
-  }
 
   .hero-toolbar {
     height: 58px;
@@ -3053,12 +2906,6 @@ input {
   }
 }
 
-@media (max-height: 690px) {
-  .news-strip {
-    flex-basis: 200px;
-    height: 200px;
-  }
-}
 
 @media (max-width: 980px) {
   .skins-grid {
@@ -4193,4 +4040,240 @@ textarea:focus-visible,
 :root {
   color-scheme: dark;
   accent-color: var(--green);
+}
+
+
+/* ------------------------------------------------------------------------- */
+/* v1.1.4: locked page, per-instance, accounts, skins, mods                  */
+/* ------------------------------------------------------------------------- */
+
+html.page-locked,
+html.page-locked body,
+html.page-locked *,
+html.page-locked *::before,
+html.page-locked *::after {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.page-locked input,
+html.page-locked textarea,
+html.page-locked [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+html.page-locked img,
+html.page-locked svg {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+html.page-locked button,
+html.page-locked [role="button"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.incomplete-chip {
+  border-color: var(--danger);
+  color: var(--danger);
+  margin-left: 4px;
+}
+
+.account-menu--wide {
+  width: min(430px, calc(100vw - 24px));
+}
+
+.account-menu-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.account-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.account-form-stack .btn,
+.account-form-stack .text-input {
+  width: 100%;
+}
+
+.microsoft-device-code {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.device-code {
+  font-family: var(--pixel);
+  font-size: 14px;
+  letter-spacing: 2px;
+  padding: 8px 10px;
+  background: var(--content);
+  border-radius: 6px;
+  color: var(--text);
+  user-select: text;
+}
+
+.form-hint {
+  color: var(--text-faint);
+  font-size: 11px;
+  margin: 0;
+}
+
+/* Skin rendering ---------------------------------------------------------- */
+
+.skin-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  width: 100%;
+}
+
+.skin-figure {
+  position: relative;
+  width: 96px;
+  height: 128px;
+  flex: none;
+  image-rendering: pixelated;
+}
+
+.skin-piece {
+  position: absolute;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  background-origin: border-box;
+}
+
+.skin-piece[class*="overlay"] {
+  /* overlays render on top of base pieces */
+}
+
+.skin-texture {
+  width: 64px;
+  height: 64px;
+  image-rendering: pixelated;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--content);
+}
+
+.skin-details {
+  min-width: 0;
+}
+
+/* Mods -------------------------------------------------------------------- */
+
+.mods-toolbar--compact {
+  margin: 0 0 10px;
+  grid-template-columns: 1fr auto auto;
+}
+
+.mods-toolbar--compact .text-input {
+  min-width: 0;
+}
+
+.mods-safety-report {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mods-safety-row {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.mods-safety-row.blocked {
+  border-color: var(--danger);
+}
+
+.mods-safety-row ul {
+  margin: 4px 0 0 16px;
+  color: var(--text-faint);
+}
+
+/* Flash reduction: no re-triggering page entrance or wallpaper re-fade. */
+.app-shell,
+.app-main,
+.app-content {
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-content > .page,
+.app-content > .play-page,
+.hero-bg--fade {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-content > .page,
+  .app-content > .play-page,
+  .hero-bg--fade,
+  .spinner,
+  .progress-track--indeterminate .progress-fill {
+    animation: none !important;
+  }
+}
+
+/* Realistic long-content resilience */
+.download-bar-stats,
+.download-bar-percent,
+.installation-history,
+.install-progress-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.installation-name,
+.installation-meta,
+.mod-hit-desc,
+.mod-hit-title h3,
+.form-error,
+.form-hint,
+.crash-details,
+.account-row-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+body {
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.cape-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cape-texture {
+  width: 96px;
+  height: 48px;
+  image-rendering: pixelated;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  object-fit: cover;
 }

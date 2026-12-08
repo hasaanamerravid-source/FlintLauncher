@@ -1,5 +1,7 @@
 import { createMemo, createSignal, For, Show, createEffect } from "solid-js";
 import {
+  formatLastPlayed,
+  formatPlaytime,
   gameDir,
   installedVersions,
   installationIcons,
@@ -8,6 +10,7 @@ import {
   launching,
   launchVersion,
   openGameDir,
+  openInstanceDir,
   openVersionDir,
   playStatsFor,
   refreshInstalledVersions,
@@ -264,6 +267,7 @@ function InstallationsTab() {
           >
             <For each={visibleInstalled()}>
               {(version) => {
+                const stats = () => playStatsFor(version.id);
                 return (
                   <div class="installation-row">
                 <button
@@ -282,14 +286,39 @@ function InstallationsTab() {
                   )}
                 </button>
                 <div class="installation-copy">
-                  <div class="installation-name">{version.id}</div>
-                  <div class="installation-meta">{typeName(version.type, version.id)}</div>
+                  <div class="installation-name">{versionLabel(version.id)}</div>
+                  <div class="installation-meta">
+                    Minecraft {version.id} · {typeName(version.type, version.id)}
+                    <Show when={version.incomplete}>
+                      {" "}
+                      <span class="tag-chip incomplete-chip">Incomplete</span>
+                    </Show>
+                    <Show when={stats()}>
+                      {(record) => (
+                        <span class="installation-history">
+                          {" "}
+                          · Last played {formatLastPlayed(record().lastPlayed)} ·{" "}
+                          {formatPlaytime(record().seconds)} played
+                        </span>
+                      )}
+                    </Show>
+                  </div>
                 </div>
                 <button
                   type="button"
                   class="icon-button installation-folder"
                   title="Open version folder"
+                  aria-label="Open version folder"
                   onClick={() => openVersionDir(version.id)}
+                >
+                  <Folder size={17} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-button installation-folder"
+                  title="Open per-version instance folder (mods, worlds, configs…)"
+                  aria-label="Open per-version instance folder"
+                  onClick={() => void openInstanceDir(version.id)}
                 >
                   <Folder size={17} />
                 </button>
@@ -319,16 +348,20 @@ function InstallationsTab() {
                   type="button"
                   class="btn btn--play"
                   disabled={
+                    version.incomplete ||
                     (launching() && selectedVersion() === version.id) ||
                     Boolean(gameRunning())
                   }
                   onClick={() => launchVersion(version.id)}
+                  title={version.incomplete ? "Incomplete install; run Verify / Repair first" : undefined}
                 >
                   {gameRunning()?.version_id === version.id
                     ? "RUNNING"
                     : launching() && selectedVersion() === version.id
                       ? "…"
-                      : "PLAY"}
+                      : version.incomplete
+                        ? "INCOMPLETE"
+                        : "PLAY"}
                 </button>
                   </div>
                 );

@@ -176,13 +176,6 @@ export function Info(props: IconProps) {
   );
 }
 
-export function Puzzle(props: IconProps) {
-  return base(
-    props,
-    <path d="M10 4.5A2 2 0 0 1 14 5v1.5h2.5A1.5 1.5 0 0 1 18 8v2.5h1.5a2 2 0 1 1 0 4H18V17a1.5 1.5 0 0 1-1.5 1.5H14V20a2 2 0 1 1-4 0v-1.5H7.5A1.5 1.5 0 0 1 6 17v-2.5H4.5a2 2 0 1 1 0-4H6V8a1.5 1.5 0 0 1 1.5-1.5H10z" />,
-  );
-}
-
 export function Terminal(props: IconProps) {
   return base(
     props,

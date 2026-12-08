@@ -11,6 +11,9 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+pub mod auth;
+mod security;
+
 // -----------------------------------------------------------------------------
 // Constants
 // -----------------------------------------------------------------------------
@@ -34,6 +37,19 @@ pub struct Version {
     pub time: String,
     #[serde(rename(deserialize = "releaseTime"))]
     pub release_time: String,
+    /// True when a folder exists but files are missing/corrupt; repair or
+    /// remove it. Defaults to false for older callers.
+    #[serde(default)]
+    pub incomplete: bool,
+    /// `vanilla`, `fabric`, `quilt`, `forge`, `neoforge`.
+    #[serde(default)]
+    pub loader: String,
+    /// Base Minecraft version for loader installs.
+    #[serde(default)]
+    pub base_version: Option<String>,
+    /// Loader version for loader installs.
+    #[serde(default)]
+    pub loader_version: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -220,6 +236,26 @@ pub struct Profile {
     pub avatar: Option<String>,
     #[serde(default)]
     pub default: bool,
+    /// Microsoft refresh token (offline_access) or Ely.by client token.
+    /// Stored locally in `flint_accounts.json`; never logged or sent anywhere
+    /// except the provider's own auth servers.
+    #[serde(default)]
+    pub refresh_token: Option<String>,
+    /// Xbox user id for Microsoft accounts.
+    #[serde(default)]
+    pub xuid: Option<String>,
+    /// Azure client id (Microsoft) or provider client token.
+    #[serde(default)]
+    pub client_id: Option<String>,
+    /// Current skin texture URL, when the provider reports one.
+    #[serde(default)]
+    pub skin_url: Option<String>,
+    /// `classic` or `slim`.
+    #[serde(default)]
+    pub skin_variant: Option<String>,
+    /// Cape texture URL when the provider reports one.
+    #[serde(default)]
+    pub cape_url: Option<String>,
 }
 
 fn default_profile_type() -> String {
@@ -391,16 +427,25 @@ impl AppState {
     }
 
     /// Starts an install scope. The outermost install resets pause/stop state;
-    /// nested installs (a loader installing its base version) share it.
-    fn begin_install(&self) -> InstallGuard<'_> {
-        if self
+    /// nested installs (a loader installing its base version) share it. A
+    /// second top-level install while one is active is rejected rather than
+    /// sharing `.part` files and corrupting them ("counter protection"). A
+    /// nested caller must prove it owns the outer scope.
+    fn try_begin_install(&self) -> Result<InstallGuard<'_>, String> {
+        let previous = self
             .install_depth
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            == 0
-        {
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if previous == 0 {
             self.download.reset();
+            Ok(InstallGuard(&self.install_depth))
+        } else {
+            self.install_depth
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            Err(
+                "Another installation is already running. Wait for it to finish or stop it first."
+                    .to_string(),
+            )
         }
-        InstallGuard(&self.install_depth)
     }
 }
 
@@ -442,6 +487,30 @@ fn config_path() -> PathBuf {
 
 fn versions_dir(game_dir: &Path) -> PathBuf {
     game_dir.join("versions")
+}
+
+/// Per-version instance directory. Each installed version keeps its own
+/// `mods`, `saves`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`
+/// and `logs`. Shared game files (`versions`, `libraries`, `assets`) stay in
+/// the main game folder. `version_id` must already be `valid_version_id`.
+fn instance_dir_for(game_dir: &Path, version_id: &str) -> PathBuf {
+    game_dir.join("instances").join(version_id)
+}
+
+/// Create the per-instance folders for a version (idempotent).
+fn ensure_instance_dirs(instance_dir: &Path) -> Result<(), String> {
+    for sub in [
+        "mods",
+        "saves",
+        "config",
+        "resourcepacks",
+        "shaderpacks",
+        "screenshots",
+        "logs",
+    ] {
+        fs::create_dir_all(instance_dir.join(sub)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn version_folder_names(game_dir: &Path) -> HashSet<String> {
@@ -912,13 +981,13 @@ async fn install_loader_version(
                 obj.insert("id".to_string(), Value::String(version_id.clone()));
             }
             let raw_json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
-            fs::write(ver_dir.join(format!("{}.json", version_id)), &raw_json)
-                .map_err(|e| e.to_string())?;
 
             // Ensure base Minecraft is installed.
-            install_version(state, app.clone(), base_version.clone()).await?;
+            install_version(state.clone(), app.clone(), base_version.clone()).await?;
 
-            // Download loader libraries.
+            // Download loader libraries. `download_file` verifies SHA-1/size
+            // for cached files and re-downloads corrupt ones. Existing files
+            // are not trusted just because they exist.
             let detail: VersionDetail = serde_json::from_str(&raw_json)
                 .map_err(|e| format!("Loader metadata could not be parsed: {}", e))?;
             let libs = detail.libraries.clone();
@@ -938,18 +1007,16 @@ async fn install_loader_version(
                         else {
                             return Err(format!("Unsafe library path: {}", artifact.path));
                         };
-                        if !dest.exists() {
-                            download_file(
-                                &http,
-                                &artifact.url,
-                                &dest,
-                                Some(artifact.size),
-                                Some(&artifact.sha1),
-                                None,
-                                Some(&download),
-                            )
-                            .await?;
-                        }
+                        download_file(
+                            &http,
+                            &artifact.url,
+                            &dest,
+                            Some(artifact.size),
+                            Some(&artifact.sha1),
+                            None,
+                            Some(&download),
+                        )
+                        .await?;
                     }
                     if let Some(classifiers) = &downloads.classifiers {
                         for (_key, dl) in classifiers {
@@ -957,18 +1024,16 @@ async fn install_loader_version(
                             else {
                                 return Err(format!("Unsafe library path: {}", dl.path));
                             };
-                            if !dest.exists() {
-                                download_file(
-                                    &http,
-                                    &dl.url,
-                                    &dest,
-                                    Some(dl.size),
-                                    Some(&dl.sha1),
-                                    None,
-                                    Some(&download),
-                                )
-                                .await?;
-                            }
+                            download_file(
+                                &http,
+                                &dl.url,
+                                &dest,
+                                Some(dl.size),
+                                Some(&dl.sha1),
+                                None,
+                                Some(&download),
+                            )
+                            .await?;
                         }
                     }
                 } else if let Some(path) = maven_path(lib) {
@@ -978,26 +1043,32 @@ async fn install_loader_version(
                         let Some(dest) = safe_library_path(&libraries_dir(&game_dir), &path) else {
                             return Err(format!("Unsafe library path: {}", path));
                         };
-                        if !dest.exists() {
-                            let url = format!("{}/{}", base.trim_end_matches('/'), path);
-                            download_file(
-                                &http,
-                                &url,
-                                &dest,
-                                lib.size,
-                                lib.sha1.as_deref(),
-                                None,
-                                Some(&download),
-                            )
-                            .await?;
-                        }
+                        let url = format!("{}/{}", base.trim_end_matches('/'), path);
+                        download_file(
+                            &http,
+                            &url,
+                            &dest,
+                            lib.size,
+                            lib.sha1.as_deref(),
+                            None,
+                            Some(&download),
+                        )
+                        .await?;
                     }
                 }
             }
 
-            // Extract natives for this loader's native jars.
-            // (Reuse the same extraction logic as install_version? install_version
-            // already extracted base natives; loader native jars handled below.)
+            // Write the loader JSON last, atomically. A network drop or Stop
+            // leaves no version that looks complete.
+            let json_path = ver_dir.join(format!("{}.json", version_id));
+            let json_tmp = ver_dir.join(format!("{}.json.tmp", version_id));
+            fs::write(&json_tmp, &raw_json).map_err(|e| e.to_string())?;
+            if json_path.exists() {
+                let _ = fs::remove_file(&json_path);
+            }
+            fs::rename(&json_tmp, &json_path)
+                .map_err(|e| format!("Could not finalize the installed version: {}", e))?;
+
             Ok(format!(
                 "Installed {} (loader {})",
                 version_id, loader_version
@@ -1023,12 +1094,33 @@ async fn install_loader_version(
 
             let installer_path = ver_dir.join("installer.jar");
             emit_install(&app, "metadata", "Downloading installer…".to_string(), 0, 1);
+            // Verify the installer against the `.sha1` published beside it on
+            // Maven. Never execute an unverified downloaded installer.
+            let sha1_url = format!("{}.sha1", installer_url);
+            let sha1_text = http
+                .get(&sha1_url)
+                .send()
+                .await
+                .map_err(|e| format!("Could not download installer checksum: {}", e))?
+                .error_for_status()
+                .map_err(|e| format!("Installer checksum server returned an error: {}", e))?
+                .text()
+                .await
+                .map_err(|e| format!("Could not read installer checksum: {}", e))?;
+            let expected_sha1 = sha1_text
+                .split_whitespace()
+                .next()
+                .ok_or_else(|| "Installer checksum file was empty.".to_string())?
+                .to_string();
+            if expected_sha1.len() != 40 || !expected_sha1.chars().all(|c| c.is_ascii_hexdigit()) {
+                return Err("Installer checksum file did not contain a SHA-1 digest.".to_string());
+            }
             download_file(
                 &http,
                 &installer_url,
                 &installer_path,
                 None,
-                None,
+                Some(&expected_sha1),
                 None,
                 Some(&download),
             )
@@ -1042,7 +1134,7 @@ async fn install_loader_version(
             let installer_for_task = installer_path.clone();
             let dir_for_task = game_dir.clone();
             let output = tokio::task::spawn_blocking(move || {
-                let mut command = Command::new(java_binary());
+                let mut command = hidden_command(java_binary());
                 command
                     .arg("-jar")
                     .arg(&installer_for_task)
@@ -1164,7 +1256,6 @@ async fn fetch_patch_notes(
         let text = state
             .http
             .get("https://launchercontent.mojang.com/v2/javaPatchNotes.json")
-            .timeout(std::time::Duration::from_secs(20))
             .send()
             .await
             .map_err(|e| e.to_string())?
@@ -1196,7 +1287,7 @@ async fn fetch_patch_notes(
                     image.to_string()
                 };
                 notes.push(PatchNote {
-                    id,
+                    id: id.clone(),
                     title: entry
                         .get("title")
                         .and_then(|value| value.as_str())
@@ -1225,7 +1316,7 @@ async fn fetch_patch_notes(
                         .trim()
                         .to_string(),
                     image_url,
-                    url: "https://www.minecraft.net/en-us/news".to_string(),
+                    url: format!("https://www.minecraft.net/en-us/article/{}", id),
                 });
             }
         }
@@ -1261,131 +1352,11 @@ async fn fetch_patch_notes(
     }
 }
 
-/// One real Java Edition news entry from Mojang's launcher content feed.
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct NewsEntry {
-    pub id: String,
-    pub title: String,
-    pub text: String,
-    pub date: String,
-    #[serde(rename = "imageUrl", default)]
-    pub image_url: String,
-    pub url: String,
-}
-
-#[tauri::command(rename_all = "snake_case")]
-async fn fetch_news(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<NewsEntry>, String> {
-    let game_dir = state.game_dir.read().await.clone();
-    let cache_dir = game_dir.join("flint_cache");
-    let cache_path = cache_dir.join("news.json");
-
-    let fetched = async {
-        let text = state
-            .http
-            .get("https://launchercontent.mojang.com/v2/news.json")
-            .timeout(std::time::Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .error_for_status()
-            .map_err(|e| e.to_string())?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut entries = Vec::new();
-        if let Some(items) = parsed.get("entries").and_then(|value| value.as_array()) {
-            for item in items {
-                // Only Java Edition news. The feed also carries Bedrock,
-                // Dungeons, Legends, and movie entries this launcher does not
-                // support.
-                let is_java = item
-                    .get("newsType")
-                    .and_then(|value| value.as_array())
-                    .map(|types| types.iter().any(|kind| kind.as_str() == Some("Java")))
-                    .unwrap_or(false);
-                if !is_java {
-                    continue;
-                }
-                let id = item
-                    .get("id")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string();
-                if id.is_empty() {
-                    continue;
-                }
-                let image = item
-                    .get("newsPageImage")
-                    .and_then(|value| value.get("url"))
-                    .or_else(|| item.get("playPageImage").and_then(|value| value.get("url")))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default();
-                let image_url = if image.starts_with('/') {
-                    format!("https://launchercontent.mojang.com{}", image)
-                } else {
-                    image.to_string()
-                };
-                entries.push(NewsEntry {
-                    id,
-                    title: item
-                        .get("title")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("Minecraft news")
-                        .to_string(),
-                    text: item
-                        .get("text")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    date: item
-                        .get("date")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or_default()
-                        .to_string(),
-                    image_url,
-                    url: item
-                        .get("readMoreLink")
-                        .and_then(|value| value.as_str())
-                        .unwrap_or("https://www.minecraft.net/en-us/news")
-                        .to_string(),
-                });
-            }
-        }
-        Ok::<Vec<NewsEntry>, String>(entries)
-    }
-    .await;
-
-    match fetched {
-        Ok(entries) if !entries.is_empty() => {
-            if let Ok(json) = serde_json::to_string_pretty(&entries) {
-                let _ = fs::create_dir_all(&cache_dir);
-                let tmp = cache_path.with_extension("json.tmp");
-                if fs::write(&tmp, json).is_ok() {
-                    let _ = fs::rename(&tmp, &cache_path);
-                }
-            }
-            Ok(entries)
-        }
-        Ok(_) => Err("Mojang's news feed returned no Java Edition entries.".to_string()),
-        Err(error) => {
-            if let Ok(text) = fs::read_to_string(&cache_path) {
-                if let Ok(entries) = serde_json::from_str::<Vec<NewsEntry>>(&text) {
-                    return Ok(entries);
-                }
-            }
-            Err(format!(
-                "Could not load Minecraft news and no offline copy is saved yet: {}",
-                error
-            ))
-        }
-    }
-}
-
 #[tauri::command(rename_all = "snake_case")]
 async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Version>, String> {
     // Local-only: scan the versions folder. Never touches the network, so merely
-    // opening the launcher cannot start downloads.
+    // opening the launcher cannot start downloads. Incomplete installs are
+    // listed (flagged) instead of hidden, so they can be repaired or removed.
     let game_dir = state.game_dir.read().await.clone();
     let dir = versions_dir(&game_dir);
     let mut out: Vec<Version> = Vec::new();
@@ -1396,36 +1367,48 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
                 continue;
             }
             let id = entry.file_name().to_string_lossy().to_string();
-            // Verify this version is actually fully installed (jar + asset index).
-            if !is_version_fully_installed(Path::new(&game_dir), &id) {
+            if !valid_version_id(&id) {
                 continue;
             }
+            let fully_installed = is_version_fully_installed(Path::new(&game_dir), &id);
             let json_path = path.join(format!("{}.json", id));
             let raw = fs::read_to_string(&json_path).unwrap_or_default();
-            let Ok(v) = serde_json::from_str::<Value>(&raw) else {
-                continue;
-            };
-            let type_field = v
-                .get("type")
+            let parsed = serde_json::from_str::<Value>(&raw).ok();
+            let type_field = parsed
+                .as_ref()
+                .and_then(|x| x.get("type"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("release")
                 .to_string();
-            let release_time = v
-                .get("releaseTime")
+            let release_time = parsed
+                .as_ref()
+                .and_then(|x| x.get("releaseTime"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string();
-            let time = v
-                .get("time")
+            let time = parsed
+                .as_ref()
+                .and_then(|x| x.get("time"))
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string();
+            let loader_info = parse_loader_version_id(&id);
+            let loader = loader_info
+                .as_ref()
+                .map(|(_, loader, _)| loader.clone())
+                .unwrap_or_else(|| "vanilla".to_string());
+            let base_version = loader_info.as_ref().map(|(base, _, _)| base.clone());
+            let loader_version = loader_info.as_ref().map(|(_, _, version)| version.clone());
             out.push(Version {
                 id,
                 type_field,
                 url: String::new(),
                 time,
                 release_time,
+                incomplete: !fully_installed,
+                loader,
+                base_version,
+                loader_version,
             });
         }
     }
@@ -1434,7 +1417,8 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
         // then numeric version, then the raw id as a deterministic tie-break.
         // Mixing timestamped and timestamp-free entries in one comparator can
         // produce cycles (and a panic in Rust's sort), so this never branches
-        // on which fields happen to be present.
+        // on which fields happen to be present. Incomplete installs stay in the
+        // list but sort last unless they are newer.
         a.release_time
             .is_empty()
             .cmp(&b.release_time.is_empty())
@@ -1443,6 +1427,21 @@ async fn list_versions(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Ver
             .then_with(|| b.id.cmp(&a.id))
     });
     Ok(out)
+}
+
+/// Recognize `<base>-<loader>-<loader_version>` ids created by this launcher.
+fn parse_loader_version_id(version_id: &str) -> Option<(String, String, String)> {
+    for loader in ["fabric", "quilt", "forge", "neoforge"] {
+        let marker = format!("-{loader}-");
+        if let Some(idx) = version_id.find(&marker) {
+            let base = version_id[..idx].to_string();
+            let loader_version = version_id[idx + marker.len()..].to_string();
+            if !base.is_empty() && !loader_version.is_empty() {
+                return Some((base, loader.to_string(), loader_version));
+            }
+        }
+    }
+    None
 }
 
 /// Returns true only when the client jar, version json and asset index all exist locally.
@@ -1454,65 +1453,101 @@ fn is_version_fully_installed(game_dir: &Path, version_id: &str) -> bool {
         return false;
     }
 
+    // Corrupt / unparsable metadata can never count as installed.
+    let raw = match fs::read_to_string(&json_path) {
+        Ok(raw) => raw,
+        Err(_) => return false,
+    };
+    let v: Value = match serde_json::from_str(&raw) {
+        Ok(v) => v,
+        Err(_) => return false,
+    };
+
     // Loader versions inherit from a base version and have no jar of their own.
     // Resolve inheritsFrom and verify the base jar instead.
-    let (jar_path, asset_index_id) = if let Ok(raw) = fs::read_to_string(&json_path) {
-        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
-            let inherits = v.get("inheritsFrom").and_then(|s| s.as_str());
-            let jar = if let Some(base) = inherits {
-                // base jar
-                versions_dir(game_dir)
-                    .join(base)
-                    .join(format!("{}.jar", base))
-            } else {
-                ver_dir.join(format!("{}.jar", version_id))
-            };
-            let idx = v
-                .get("assetIndex")
-                .and_then(|a| a.get("id"))
-                .and_then(|i| i.as_str())
-                .map(|s| s.to_string())
-                .or_else(|| {
-                    if let Some(base) = inherits {
-                        fs::read_to_string(
-                            versions_dir(game_dir)
-                                .join(base)
-                                .join(format!("{}.json", base)),
-                        )
-                        .ok()
-                        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
-                        .and_then(|v| {
-                            v.get("assetIndex")
-                                .and_then(|a| a.get("id"))
-                                .and_then(|i| i.as_str())
-                                .map(|s| s.to_string())
-                        })
-                    } else {
-                        None
-                    }
-                });
-            (jar, idx)
-        } else {
-            (ver_dir.join(format!("{}.jar", version_id)), None)
-        }
+    let inherits = v.get("inheritsFrom").and_then(|s| s.as_str());
+    let jar_path = if let Some(base) = inherits {
+        versions_dir(game_dir)
+            .join(base)
+            .join(format!("{}.jar", base))
     } else {
-        (ver_dir.join(format!("{}.jar", version_id)), None)
+        ver_dir.join(format!("{}.jar", version_id))
     };
 
     if !jar_path.exists() {
         return false;
     }
-    // A zero-byte or truncated jar would fail to load; treat it as not
-    // installed so Repair can redownload it.
     if jar_path.metadata().map(|meta| meta.len()).unwrap_or(0) == 0 {
         return false;
     }
+
+    // Asset index id (own, or inherited from base).
+    let asset_index_id = v
+        .get("assetIndex")
+        .and_then(|a| a.get("id"))
+        .and_then(|i| i.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            if let Some(base) = inherits {
+                fs::read_to_string(
+                    versions_dir(game_dir)
+                        .join(base)
+                        .join(format!("{}.json", base)),
+                )
+                .ok()
+                .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+                .and_then(|v| {
+                    v.get("assetIndex")
+                        .and_then(|a| a.get("id"))
+                        .and_then(|i| i.as_str())
+                        .map(|s| s.to_string())
+                })
+            } else {
+                None
+            }
+        });
     if let Some(index_id) = asset_index_id {
         let idx = assets_dir(game_dir)
             .join("indexes")
             .join(format!("{}.json", index_id));
         if !idx.exists() {
             return false;
+        }
+    }
+
+    // Every applicable library must be on disk. `resolve_version_detail`
+    // merges inherited loader libraries. Existence (not re-hashing) keeps this
+    // scan cheap; `repair_version` verifies contents.
+    let Ok(detail) = resolve_version_detail(game_dir, version_id) else {
+        return false;
+    };
+    let lib_dir = libraries_dir(game_dir);
+    for lib in &detail.libraries {
+        if !library_applies(lib) {
+            continue;
+        }
+        if let Some(artifact) = lib.downloads.as_ref().and_then(|d| d.artifact.as_ref()) {
+            let Some(path) = safe_library_path(&lib_dir, &artifact.path) else {
+                return false;
+            };
+            if !path.exists() {
+                return false;
+            }
+        } else if let Some(relative) = maven_path(lib) {
+            let Some(path) = safe_library_path(&lib_dir, &relative) else {
+                return false;
+            };
+            if !path.exists() {
+                return false;
+            }
+        }
+        if let Some(native) = old_native_classifier(lib) {
+            let Some(path) = safe_library_path(&lib_dir, &native.path) else {
+                return false;
+            };
+            if !path.exists() {
+                return false;
+            }
         }
     }
     true
@@ -1615,6 +1650,12 @@ async fn save_profiles(
     state: tauri::State<'_, Arc<AppState>>,
     profiles: Vec<Profile>,
 ) -> Result<(), String> {
+    persist_profiles(state.inner().clone(), profiles).await
+}
+
+/// Atomically persist profiles, refusing to overwrite an unreadable accounts
+/// file. Shared by commands and best-effort token refreshes.
+async fn persist_profiles(state: Arc<AppState>, profiles: Vec<Profile>) -> Result<(), String> {
     let dir = state.game_dir.read().await;
     let path = profiles_path(&dir);
     // Never overwrite an accounts file we can't read. A corrupt file is backed
@@ -1639,13 +1680,24 @@ async fn save_profiles(
     }
     let json = serde_json::to_string_pretty(&profiles).map_err(|e| e.to_string())?;
     drop(dir);
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
     // Atomic write: temp file then rename.
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    if dest_rename(&tmp, &path).is_err() {
+        // Windows refuses rename onto an existing file; replace + rename.
+        let _ = fs::remove_file(&path);
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    }
     let mut p = state.profiles.write().await;
     *p = profiles;
     Ok(())
+}
+
+fn dest_rename(from: &Path, to: &Path) -> Result<(), String> {
+    fs::rename(from, to).map_err(|e| e.to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1680,6 +1732,12 @@ async fn create_offline_profile(
         last_played: None,
         avatar: None,
         default: true,
+        refresh_token: None,
+        xuid: None,
+        client_id: None,
+        skin_url: None,
+        skin_variant: None,
+        cape_url: None,
     };
     // mark all non-default
     for p in profiles.iter_mut() {
@@ -1752,6 +1810,10 @@ async fn launch_game(
     let game_dir_path = PathBuf::from(&game_dir);
     let version_dir = versions_dir(&game_dir_path).join(&request.version_id);
     let json_path = version_dir.join(format!("{}.json", request.version_id));
+    // Per-version instance directory: separate mods, worlds, configs, packs,
+    // screenshots and logs per installed version.
+    let instance_dir = instance_dir_for(&game_dir_path, &request.version_id);
+    ensure_instance_dirs(&instance_dir)?;
 
     if !json_path.exists() {
         return Err(format!(
@@ -1783,7 +1845,12 @@ async fn launch_game(
             request.version_id
         ));
     }
-    // Resolve the selected offline profile (falls back to "Player").
+    // Refresh online session tokens when possible (best effort; stored tokens
+    // are used if refresh is unavailable). Tokens are never logged.
+    let _ = refresh_profile_auth(state.inner().clone(), &request.profile_id).await;
+
+    // Resolve the selected profile. Unknown profiles are an error rather than
+    // silently launching as "Player".
     let stored_profiles: Vec<Profile> = {
         let dir = state.game_dir.read().await;
         let path = profiles_path(&dir);
@@ -1795,14 +1862,48 @@ async fn launch_game(
     };
     let selected = stored_profiles
         .iter()
-        .find(|p| p.id == request.profile_id || p.name == request.profile_id);
+        .find(|p| p.id == request.profile_id || p.name == request.profile_id)
+        .ok_or_else(|| {
+            format!(
+                "No account named '{}'. Add an offline, Ely.by, or Microsoft account first.",
+                request.profile_id
+            )
+        })?;
+    let profile_kind = selected.type_field.as_str();
     let player_name = selected
-        .map(|p| p.username.clone().unwrap_or_else(|| p.name.clone()))
-        .unwrap_or_else(|| "Player".to_string());
+        .username
+        .clone()
+        .unwrap_or_else(|| selected.name.clone());
     let player_uuid = selected
-        .and_then(|p| p.uuid.clone())
+        .uuid
+        .clone()
         .unwrap_or_else(|| "00000000-0000-0000-0000-000000000000".to_string())
         .replace('-', "");
+    let online = matches!(profile_kind, "microsoft" | "mojang" | "ely");
+    let user_type = match profile_kind {
+        "microsoft" => "msa",
+        "ely" | "mojang" => "mojang",
+        _ => "legacy",
+    };
+    let access_token = if online {
+        selected
+            .access_token
+            .clone()
+            .unwrap_or_else(|| "0".to_string())
+    } else {
+        "0".to_string()
+    };
+    let auth_session = if online {
+        format!("token:{}:{}", access_token, player_uuid)
+    } else {
+        "0".to_string()
+    };
+    let client_id = selected
+        .client_id
+        .clone()
+        .unwrap_or_else(|| "0".to_string());
+    let auth_xuid = selected.xuid.clone().unwrap_or_else(|| "0".to_string());
+    let profile_type = profile_kind.to_string();
 
     let lib_dir = libraries_dir(&game_dir_path);
     let assets_root = assets_dir(&game_dir_path);
@@ -1941,17 +2042,18 @@ async fn launch_game(
 
     // Token map used by modern (1.13+) argument arrays.
     let mut vars: HashMap<&str, String> = HashMap::new();
-    vars.insert("auth_player_name", player_name);
+    vars.insert("auth_player_name", player_name.clone());
     vars.insert("version_name", request.version_id.clone());
-    vars.insert("game_directory", game_dir.clone());
+    let instance_game_dir = instance_dir.to_string_lossy().to_string();
+    vars.insert("game_directory", instance_game_dir.clone());
     vars.insert("assets_root", assets_root.to_string_lossy().to_string());
     vars.insert("assets_index_name", assets_name.clone());
-    vars.insert("auth_uuid", player_uuid);
-    vars.insert("auth_access_token", "0".to_string());
-    vars.insert("auth_session", "0".to_string());
-    vars.insert("clientid", "0".to_string());
-    vars.insert("auth_xuid", "0".to_string());
-    vars.insert("user_type", "legacy".to_string());
+    vars.insert("auth_uuid", player_uuid.clone());
+    vars.insert("auth_access_token", access_token.clone());
+    vars.insert("auth_session", auth_session);
+    vars.insert("clientid", client_id.clone());
+    vars.insert("auth_xuid", auth_xuid);
+    vars.insert("user_type", user_type.to_string());
     vars.insert("version_type", detail.type_field.clone());
     vars.insert("user_properties", "{}".to_string());
     vars.insert(
@@ -2046,27 +2148,33 @@ async fn launch_game(
     );
 
     // Strip inherited collector selectors and deprecated flags from the
-    // version metadata before anything else adds JVM options. Mojang ships
-    // selector blocks for several operating systems in `default-user-jvm`, and
-    // two selectors are fatal on modern JVMs ("Multiple garbage collectors
-    // selected"). The selector always has a +/- sign, e.g. `-XX:+UseZGC`, so
-    // matching only `-XX:Use...` is not enough.
-    args.retain(|arg| {
-        !is_gc_selector(arg)
-            && !arg.starts_with("-XX:InitiatingHeapOccupancyPercent")
-            && !arg.starts_with("-XX:G1IHOP")
-            && !arg.starts_with("-XX:+ParallelRefProcEnabled")
-            && !arg.starts_with("-XX:-ParallelRefProcEnabled")
-    });
+    // version metadata before anything else adds JVM options. Modern JVMs treat
+    // two selectors as fatal ("Multiple garbage collectors selected"), and the
+    // deprecated flags only warn or misbehave.
+    args.retain(|arg| !is_inherited_gc_arg(arg));
 
     // Optional, well-tested GC flags (Aikar's tuning) for steadier frame
-    // pacing. We removed every collector selector above, so adding G1 here is
-    // the only selector on the command line.
-    // NOTE: the launcher no longer injects any Aikar tuning flags into the
-    // JVM command line; version metadata alone decides the collector. This
-    // avoids conflicts with JVMs that only accept one collector selector.
+    // pacing. They only control the JVM, never gameplay or world data.
+    if request.optimize_jvm.unwrap_or(false) {
+        for flag in GAME_JVM_TUNING {
+            args.push((*flag).to_string());
+        }
+    }
 
     args.insert(0, format!("-Xmx{}M", max_memory));
+    // Ely.by: route Mojang authlib + skin requests to Ely.by with
+    // authlib-injector. No shell; the jar path is passed as a single argument.
+    if profile_type == "ely" {
+        let injector = auth::ensure_authlib_injector(&state.http, &game_dir_path).await?;
+        let injector_arg = format!("-javaagent:{}={}", injector.display(), auth::ELYBY_API_ROOT);
+        args.insert(0, injector_arg);
+        emit_game_log(
+            &app,
+            &request.version_id,
+            "launcher",
+            "Ely.by: authlib-injector enabled for skins + accounts.",
+        );
+    }
     args.push(detail.main_class.clone());
     args.extend(game_args);
 
@@ -2113,7 +2221,7 @@ async fn launch_game(
 
     // Write the game output to a log file and stream it to the in-app
     // terminal, the way other launchers show a console while starting.
-    let log_dir = game_dir_path.join("logs");
+    let log_dir = instance_dir.join("logs");
     let _ = fs::create_dir_all(&log_dir);
     let log_file = log_dir.join(format!("flint-{}.log", request.version_id));
     let log_shared = Arc::new(std::sync::Mutex::new(fs::File::create(&log_file).ok()));
@@ -2125,7 +2233,7 @@ async fn launch_game(
     #[cfg(not(target_os = "windows"))]
     let use_argfile = false;
 
-    let mut command = Command::new(java_binary());
+    let mut command = hidden_command(java_binary());
     emit_game_log(
         &app,
         &request.version_id,
@@ -2136,7 +2244,7 @@ async fn launch_game(
         &app,
         &request.version_id,
         "launcher",
-        &format!("Game directory: {}", game_dir_path.display()),
+        &format!("Game directory: {}", instance_dir.display()),
     );
     if use_argfile {
         let argfile = version_dir.join("launch-args.txt");
@@ -2157,7 +2265,7 @@ async fn launch_game(
         command.args(&args);
     }
     command
-        .current_dir(&game_dir_path)
+        .current_dir(&instance_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -2257,20 +2365,54 @@ async fn launch_game(
     })
 }
 
-/// True for a JVM garbage-collector selector such as `-XX:+UseG1GC`,
-/// `-XX:+UseZGC`, `-XX:-UseSerialGC`, or `-XX:UseParallelGC`. Flags that merely
-/// start with `Use` but are not collectors (`UseCompactObjectHeaders`,
-/// `UseStringDeduplication`) must survive.
-fn is_gc_selector(arg: &str) -> bool {
-    let Some(rest) = arg.strip_prefix("-XX:") else {
-        return false;
-    };
-    let rest = rest
-        .strip_prefix('+')
-        .or_else(|| rest.strip_prefix('-'))
-        .unwrap_or(rest);
-    rest.starts_with("Use") && rest.ends_with("GC")
+/// Strip inherited collector selectors and deprecated GC flags. Real JVM
+/// boolean flags use `-XX:+Flag` / `-XX:-Flag`, which the old `-XX:Use…`
+/// prefix match never saw. Only known GC flags are removed; unrelated
+/// `-XX:+Use…` options such as `UseCompressedOops` are preserved.
+fn is_inherited_gc_arg(arg: &str) -> bool {
+    const GC_FLAGS: &[&str] = &[
+        "UseG1GC",
+        "UseZGC",
+        "UseZGenerational",
+        "UseShenandoahGC",
+        "UseParallelGC",
+        "UseParallelOldGC",
+        "UseConcMarkSweepGC",
+        "UseSerialGC",
+        "UseEpsilonGC",
+        "UseG1FullGC",
+        "ParallelRefProcEnabled",
+        "InitiatingHeapOccupancyPercent",
+    ];
+    let normalized = arg
+        .strip_prefix("-XX:+")
+        .or_else(|| arg.strip_prefix("-XX:-"))
+        .or_else(|| arg.strip_prefix("-XX:"))
+        .unwrap_or(arg);
+    let name = normalized.split('=').next().unwrap_or(normalized);
+    GC_FLAGS.contains(&name)
 }
+
+/// Aikar's client-friendly G1GC tuning. These are standard JVM flags that
+/// reduce GC pauses; none of them touch game files or world data.
+const GAME_JVM_TUNING: &[&str] = &[
+    "-XX:+UseG1GC",
+    "-XX:+ParallelRefProcEnabled",
+    "-XX:MaxGCPauseMillis=200",
+    "-XX:+UnlockExperimentalVMOptions",
+    "-XX:G1NewSizePercent=20",
+    "-XX:G1MaxNewSizePercent=40",
+    "-XX:G1HeapRegionSize=8M",
+    "-XX:G1ReservePercent=15",
+    "-XX:G1HeapWastePercent=5",
+    "-XX:G1MixedGCCountTarget=4",
+    "-XX:InitiatingHeapOccupancyPercent=15",
+    "-XX:G1MixedGCLiveThresholdPercent=90",
+    "-XX:G1RSetUpdatingPauseTimePercent=5",
+    "-XX:SurvivorRatio=32",
+    "-XX:+PerfDisableSharedMem",
+    "-XX:MaxTenuringThreshold=1",
+];
 
 fn escape_argfile_arg(arg: &str) -> String {
     if arg.is_empty() || arg.contains([' ', '\t', '"']) {
@@ -2282,32 +2424,6 @@ fn escape_argfile_arg(arg: &str) -> String {
 
 /// Reads a child stream line by line, appends it to the log file and emits it
 /// to the frontend terminal.
-///
-/// Mojang's modern log4j configuration writes XML, so a raw tail is almost
-/// unreadable (`<log4j:Event ...>`, CDATA wrappers, closing tags). Keep the
-/// useful message/throwable text and drop the formatting scaffolding.
-fn sanitize_console_line(line: &str) -> Option<String> {
-    let trimmed = line.trim_start();
-    if trimmed.starts_with("</log4j:") || trimmed.starts_with("<log4j:Event") {
-        return None;
-    }
-    if trimmed.starts_with("]]>") {
-        return None;
-    }
-    if let Some(start) = line.find("<![CDATA[") {
-        let rest = &line[start + "<![CDATA[".len()..];
-        let text = rest.split("]]>").next().unwrap_or(rest).trim_end();
-        if text.is_empty() {
-            return None;
-        }
-        return Some(text.to_string());
-    }
-    if trimmed.starts_with("<log4j:") {
-        return None;
-    }
-    Some(line.to_string())
-}
-
 fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     reader: R,
     app: tauri::AppHandle,
@@ -2330,9 +2446,6 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
                         raw.pop();
                     }
                     let line = String::from_utf8_lossy(&raw).to_string();
-                    let Some(line) = sanitize_console_line(&line) else {
-                        continue;
-                    };
                     if let Ok(mut guard) = log.lock() {
                         if let Some(file) = guard.as_mut() {
                             let _ = writeln!(file, "{}", line);
@@ -2380,6 +2493,17 @@ fn java_major_version(output: &str) -> Option<u32> {
     None
 }
 
+fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut command = Command::new(program);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
 fn java_binary() -> PathBuf {
     let file = if cfg!(target_os = "windows") {
         "java.exe"
@@ -2400,7 +2524,7 @@ fn java_binary() -> PathBuf {
     // the platform's registry of installed JDKs before giving up. Keep PATH
     // first when it works, because the user may have selected a version there.
     let path_candidate = PathBuf::from(file);
-    if Command::new(&path_candidate)
+    if hidden_command(&path_candidate)
         .arg("-version")
         .output()
         .is_ok()
@@ -2412,7 +2536,7 @@ fn java_binary() -> PathBuf {
         } else {
             "which"
         };
-        if let Ok(output) = Command::new(which_cmd).arg(file).output() {
+        if let Ok(output) = hidden_command(which_cmd).arg(file).output() {
             if let Some(first) = String::from_utf8_lossy(&output.stdout).lines().next() {
                 let resolved = first.trim();
                 if !resolved.is_empty() {
@@ -2425,7 +2549,7 @@ fn java_binary() -> PathBuf {
 
     #[cfg(target_os = "macos")]
     {
-        if let Ok(output) = Command::new("/usr/libexec/java_home").output() {
+        if let Ok(output) = hidden_command("/usr/libexec/java_home").output() {
             let home = String::from_utf8_lossy(&output.stdout).trim().to_string();
             if !home.is_empty() {
                 let candidate = Path::new(&home).join("bin").join(file);
@@ -2473,7 +2597,7 @@ fn java_binary() -> PathBuf {
 }
 
 fn detect_java_major() -> Option<u32> {
-    let mut command = Command::new(java_binary());
+    let mut command = hidden_command(java_binary());
     command.arg("-version");
     #[cfg(target_os = "windows")]
     {
@@ -2594,17 +2718,48 @@ async fn open_game_subdir(
     state: tauri::State<'_, Arc<AppState>>,
     app: tauri::AppHandle,
     subdir: String,
+    version_id: Option<String>,
 ) -> Result<String, String> {
     let name = subdir.trim().to_ascii_lowercase();
     if !OPENABLE_SUBDIRS.contains(&name.as_str()) {
         return Err("That folder is not available.".to_string());
     }
     let game_dir = state.game_dir.read().await.clone();
-    let dir = game_dir.join(&name);
+    let base = match version_id {
+        Some(version_id) if !version_id.trim().is_empty() => {
+            if !valid_version_id(&version_id) {
+                return Err("Invalid version id.".to_string());
+            }
+            let instance = instance_dir_for(&game_dir, &version_id);
+            ensure_instance_dirs(&instance)?;
+            instance
+        }
+        _ => game_dir.clone(),
+    };
+    let dir = base.join(&name);
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create the folder: {}", e))?;
     app.opener()
         .open_path(dir.to_string_lossy().to_string(), None::<&str>)
         .map_err(|e| format!("Could not open the folder: {}", e))?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// Opens (creating it if needed) a version's per-instance directory.
+#[tauri::command(rename_all = "snake_case")]
+async fn open_instance_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+) -> Result<String, String> {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = instance_dir_for(&game_dir, &version_id);
+    ensure_instance_dirs(&dir)?;
+    app.opener()
+        .open_path(dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Could not open the instance folder: {}", e))?;
     Ok(dir.to_string_lossy().to_string())
 }
 
@@ -2788,7 +2943,7 @@ fn system_memory_mb() -> u64 {
     }
     #[cfg(target_os = "macos")]
     {
-        if let Ok(output) = Command::new("sysctl").args(["-n", "hw.memsize"]).output() {
+        if let Ok(output) = hidden_command("sysctl").args(["-n", "hw.memsize"]).output() {
             if let Ok(text) = String::from_utf8(output.stdout) {
                 if let Ok(bytes) = text.trim().parse::<u64>() {
                     return (bytes / (1024 * 1024)).max(1024);
@@ -2798,7 +2953,7 @@ fn system_memory_mb() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        let mut command = Command::new("powershell");
+        let mut command = hidden_command("powershell");
         command.args([
             "-NoProfile",
             "-Command",
@@ -3612,11 +3767,7 @@ async fn download_file_once(
 }
 
 fn emit_install(app: &tauri::AppHandle, stage: &str, message: String, current: u64, total: u64) {
-    let percent = if total == 0 {
-        0
-    } else {
-        ((current.saturating_mul(100)) / total).min(100) as u8
-    };
+    let percent = security::clamp_percent(current, total);
     let _ = app.emit(
         "install-progress",
         InstallProgress {
@@ -3635,21 +3786,31 @@ async fn install_version(
     app: tauri::AppHandle,
     version_id: String,
 ) -> Result<String, String> {
+    install_version_inner(state, app, version_id, false).await
+}
+
+async fn install_version_inner(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+    force_repair: bool,
+) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
     let download = state.download.clone();
     // A new install starts with a clean pause/stop state. Nested installs
     // (a loader installing its base game) share the outer scope.
     let state_ref = state.inner().clone();
-    let _install_guard = state_ref.begin_install();
+    let _install_guard = state_ref.try_begin_install()?;
 
     if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
     }
 
     // An install that already succeeded is not a redownload: reuse what is
-    // already on disk (version JSON, client jar, asset index).
-    if is_version_installed(state, version_id.clone()).await? {
+    // already on disk (version JSON, client jar, asset index). Repair forces
+    // re-verification in place.
+    if !force_repair && is_version_installed(state.clone(), version_id.clone()).await? {
         emit_install(
             &app,
             "done",
@@ -3750,20 +3911,19 @@ async fn install_version(
                 let log_dir = assets_dir(&game_dir).join("log_configs");
                 fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
                 let log_path = log_dir.join(&file.id);
-                if !log_path.exists() {
-                    // We pass -Dlog4j.configurationFile at launch, so a failed
-                    // download must not be ignored.
-                    download_file(
-                        &http,
-                        &file.url,
-                        &log_path,
-                        Some(file.size),
-                        Some(&file.sha1),
-                        None,
-                        Some(&download),
-                    )
-                    .await?;
-                }
+                // We pass -Dlog4j.configurationFile at launch, so a failed
+                // download must not be ignored. `download_file` verifies an
+                // existing copy by SHA-1/size and re-downloads when corrupt.
+                download_file(
+                    &http,
+                    &file.url,
+                    &log_path,
+                    Some(file.size),
+                    Some(&file.sha1),
+                    None,
+                    Some(&download),
+                )
+                .await?;
             }
         }
     }
@@ -3930,15 +4090,27 @@ async fn install_version(
     // 6. Download individual assets, eight at a time. A single missing sound
     // or language file shouldn't kill the install, but a large number of
     // failures means the install is broken.
+    //
+    // Accounting: `total` already includes every asset's real size. We advance
+    // `asset_bytes_done` only for files that finished successfully, weighted by
+    // their advertised size. Failed attempts never inflate the counter, retry
+    // bytes are not double counted, stale per-file "(x/y)" snapshots are not
+    // emitted, and `current` is monotonic; it reaches `total` only at `done`.
     let obj_root = assets.join("objects");
     let mut asset_failures = 0u64;
     let mut tasks: tokio::task::JoinSet<(u64, Result<u64, String>)> = tokio::task::JoinSet::new();
     let mut next_asset = 0usize;
     let mut completed_assets = 0usize;
+    let mut asset_bytes_done = 0u64;
+    let total_assets = asset_objects.len();
     let concurrency = 8usize;
-    // All parallel asset workers add their bytes to one counter, so the bar
-    // moves smoothly instead of jumping once per file.
-    let asset_bytes = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    emit_install(
+        &app,
+        "assets",
+        format!("Downloading assets (0/{})", total_assets),
+        done,
+        total,
+    );
     loop {
         if download.is_cancelled() {
             tasks.abort_all();
@@ -3954,18 +4126,6 @@ async fn install_version(
             );
             let client = http.clone();
             let control = download.clone();
-            let progress = DlProgress {
-                app: app.clone(),
-                stage: "assets".to_string(),
-                label: format!(
-                    "Downloading assets ({}/{})",
-                    completed_assets + tasks.len() + 1,
-                    asset_objects.len()
-                ),
-                base: done,
-                total,
-                shared: Some(asset_bytes.clone()),
-            };
             tasks.spawn(async move {
                 let result = download_file(
                     &client,
@@ -3973,7 +4133,7 @@ async fn install_version(
                     &destination,
                     Some(size),
                     Some(&hash),
-                    Some(&progress),
+                    None,
                     Some(&control),
                 )
                 .await;
@@ -3985,7 +4145,9 @@ async fn install_version(
         }
         if let Some(joined) = tasks.join_next().await {
             match joined {
-                Ok((_size, Ok(_))) => {}
+                Ok((size, Ok(_))) => {
+                    asset_bytes_done = security::checked_add(asset_bytes_done, size);
+                }
                 Ok((_size, Err(_))) => {
                     asset_failures += 1;
                 }
@@ -3994,20 +4156,14 @@ async fn install_version(
                 }
             }
             completed_assets += 1;
-            if completed_assets % 4 == 0 || completed_assets == asset_objects.len() {
-                let reported = asset_bytes.load(std::sync::atomic::Ordering::SeqCst);
-                emit_install(
-                    &app,
-                    "assets",
-                    format!(
-                        "Downloading assets ({}/{})",
-                        completed_assets,
-                        asset_objects.len()
-                    ),
-                    (done + reported).min(total),
-                    total,
-                );
-            }
+            let current = security::checked_add(done, asset_bytes_done).min(total);
+            emit_install(
+                &app,
+                "assets",
+                format!("Downloading assets ({}/{})", completed_assets, total_assets),
+                current,
+                total,
+            );
         }
     }
 
@@ -4083,10 +4239,25 @@ async fn repair_version(
     if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
     }
-    // Drop only this version's folder, then reinstall cleanly. `uninstall`
-    // refuses to run while this version is the one currently launching.
-    uninstall_version(state.clone(), version_id.clone()).await?;
-    install_version(state, app, version_id).await
+
+    // Loader installations are reinstalled in place through their loader
+    // pipeline. Never delete a working version first; missing or corrupt files
+    // are re-downloaded, verified cached files are reused.
+    if let Some((base_version, loader_type, loader_version)) = parse_loader_version_id(&version_id)
+    {
+        // Confirm this folder really is that loader profile when possible.
+        return install_loader_version(
+            state,
+            app,
+            version_id,
+            base_version,
+            loader_type,
+            loader_version,
+        )
+        .await;
+    }
+
+    install_version_inner(state, app, version_id, true).await
 }
 
 /// Pauses the active installation between chunks. Files already downloaded
@@ -4144,7 +4315,7 @@ async fn uninstall_version(
 }
 
 // -----------------------------------------------------------------------------
-// Mods (Modrinth + CurseForge)
+// Mods (Modrinth)
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Serialize, Clone)]
@@ -4172,6 +4343,8 @@ pub struct ModVersion {
     pub id: String,
     pub name: String,
     pub version_number: String,
+    /// `release`, `beta`, or `alpha`.
+    pub version_type: String,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub file: ModFile,
@@ -4179,16 +4352,35 @@ pub struct ModVersion {
     pub required: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct ModEntry {
     pub file_name: String,
     pub name: String,
     pub size: u64,
     pub enabled: bool,
+    /// Modrinth project id, when known.
+    #[serde(default)]
+    pub project_id: Option<String>,
+    /// Provider version id, when known.
+    #[serde(default)]
+    pub version_id: Option<String>,
+    #[serde(default)]
+    pub version_number: Option<String>,
+    /// `modrinth` or `local`.
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub update_available: bool,
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
-fn mods_dir(game_dir: &Path) -> PathBuf {
-    game_dir.join("mods")
+fn mods_dir(game_dir: &Path, version_id: &str) -> PathBuf {
+    instance_dir_for(game_dir, version_id).join("mods")
 }
 
 fn safe_file_name(name: &str) -> String {
@@ -4198,123 +4390,22 @@ fn safe_file_name(name: &str) -> String {
         .unwrap_or_else(|| "mod.jar".to_string())
 }
 
-fn curseforge_loader_id(loader: &str) -> Option<u32> {
-    match loader {
-        "forge" => Some(1),
-        "fabric" => Some(4),
-        "quilt" => Some(5),
-        "neoforge" => Some(6),
-        _ => None,
-    }
-}
-
 #[tauri::command(rename_all = "snake_case")]
 async fn search_mods(
     state: tauri::State<'_, Arc<AppState>>,
-    source: String,
     query: String,
     game_version: String,
     loader: String,
-    api_key: Option<String>,
     offset: Option<u32>,
+    sort: Option<String>,
 ) -> Result<Vec<ModHit>, String> {
     let offset = offset.unwrap_or(0);
-    if source == "curseforge" {
-        let Some(key) = api_key.filter(|key| !key.trim().is_empty()) else {
-            return Err(
-                "CurseForge needs a free API key. Add one in Settings → Mods to search CurseForge."
-                    .to_string(),
-            );
-        };
-        let mut url = reqwest::Url::parse("https://api.curseforge.com/v1/mods/search")
-            .map_err(|e| e.to_string())?;
-        {
-            let mut params = url.query_pairs_mut();
-            params.append_pair("gameId", "432");
-            params.append_pair("classId", "6");
-            params.append_pair("searchFilter", &query);
-            params.append_pair("sortField", "2"); // popularity
-            params.append_pair("sortOrder", "desc");
-            params.append_pair("index", &offset.to_string());
-            params.append_pair("pageSize", "20");
-            if !game_version.is_empty() {
-                params.append_pair("gameVersion", &game_version);
-            }
-            if let Some(loader_id) = curseforge_loader_id(&loader) {
-                params.append_pair("modLoaderType", &loader_id.to_string());
-            }
-        }
-        let text = state
-            .http
-            .get(url)
-            .header("x-api-key", key)
-            .header("Accept", "application/json")
-            .send()
-            .await
-            .map_err(|e| format!("Could not reach CurseForge: {}", e))?
-            .error_for_status()
-            .map_err(|e| format!("CurseForge returned an error: {}", e))?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let mut out = Vec::new();
-        for item in parsed
-            .get("data")
-            .and_then(|data| data.as_array())
-            .into_iter()
-            .flatten()
-        {
-            let id = item
-                .get("id")
-                .and_then(|value| value.as_u64())
-                .unwrap_or_default()
-                .to_string();
-            let author = item
-                .get("authors")
-                .and_then(|authors| authors.as_array())
-                .and_then(|authors| authors.first())
-                .and_then(|author| author.get("name"))
-                .and_then(|name| name.as_str())
-                .unwrap_or("Unknown")
-                .to_string();
-            out.push(ModHit {
-                source: "curseforge".to_string(),
-                id,
-                name: item
-                    .get("name")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("Unnamed mod")
-                    .to_string(),
-                description: item
-                    .get("summary")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or_default()
-                    .to_string(),
-                icon_url: item
-                    .get("logo")
-                    .and_then(|logo| logo.get("thumbnailUrl").or_else(|| logo.get("url")))
-                    .and_then(|value| value.as_str())
-                    .map(|value| value.to_string()),
-                downloads: item
-                    .get("downloadCount")
-                    .and_then(|value| value.as_u64())
-                    .unwrap_or(0),
-                author,
-                categories: item
-                    .get("categories")
-                    .and_then(|value| value.as_array())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|category| category.get("name").and_then(|name| name.as_str()))
-                    .map(|name| name.to_string())
-                    .collect(),
-            });
-        }
-        return Ok(out);
-    }
-
-    // Modrinth search.
+    let sort = sort.unwrap_or_else(|| "relevance".to_string());
+    let sort = match sort.as_str() {
+        "downloads" | "follows" | "newest" | "updated" | "relevance" => sort,
+        _ => "relevance".to_string(),
+    };
+    // Modrinth search. Facets match this Minecraft version + loader.
     let mut facets: Vec<Vec<String>> = vec![vec!["project_type:mod".to_string()]];
     if !game_version.is_empty() {
         facets.push(vec![format!("versions:{}", game_version)]);
@@ -4331,7 +4422,7 @@ async fn search_mods(
         params.append_pair("facets", &facets_json);
         params.append_pair("limit", "20");
         params.append_pair("offset", &offset.to_string());
-        params.append_pair("index", "relevance");
+        params.append_pair("index", &sort);
     }
     let text = state
         .http
@@ -4379,6 +4470,7 @@ async fn search_mods(
             icon_url: hit
                 .get("icon_url")
                 .and_then(|value| value.as_str())
+                .filter(|value| !value.is_empty())
                 .map(|value| value.to_string()),
             downloads: hit
                 .get("downloads")
@@ -4394,8 +4486,8 @@ async fn search_mods(
                 .and_then(|value| value.as_array())
                 .into_iter()
                 .flatten()
-                .filter_map(|category| category.as_str())
-                .map(|category| category.to_string())
+                .filter_map(|value| value.as_str())
+                .map(|value| value.to_string())
                 .collect(),
         });
     }
@@ -4466,6 +4558,11 @@ fn mod_version_from_json(version: &Value) -> Option<ModVersion> {
             .and_then(|value| value.as_str())
             .unwrap_or_default()
             .to_string(),
+        version_type: version
+            .get("version_type")
+            .and_then(|value| value.as_str())
+            .unwrap_or("release")
+            .to_string(),
         game_versions: version
             .get("game_versions")
             .and_then(|value| value.as_array())
@@ -4488,7 +4585,7 @@ fn mod_version_from_json(version: &Value) -> Option<ModVersion> {
                 .and_then(|value| value.as_str())
                 .unwrap_or_default()
                 .to_string(),
-            filename: safe_file_name(
+            filename: mod_file_name(
                 file.get("filename")
                     .and_then(|value| value.as_str())
                     .unwrap_or("mod.jar"),
@@ -4543,10 +4640,95 @@ async fn latest_modrinth_version(
     Ok(chosen.and_then(mod_version_from_json))
 }
 
+// ---- per-instance mod library with local metadata, updates, safety scan ----
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct ModMeta {
+    /// Actual current file name in `mods/` (`.jar` or `.jar.disabled`).
+    file_name: String,
+    /// Base `.jar` name used when enabled (without `.disabled`).
+    base_name: String,
+    project_id: Option<String>,
+    version_id: Option<String>,
+    version_number: Option<String>,
+    /// `modrinth` or `local`.
+    source: String,
+    title: Option<String>,
+    icon_url: Option<String>,
+    description: Option<String>,
+    game_version: Option<String>,
+    loader: Option<String>,
+    #[serde(default)]
+    required: Vec<String>,
+    #[serde(default)]
+    installed_as_dependency: bool,
+    sha1: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct ModRegistry {
+    #[serde(default)]
+    mods: Vec<ModMeta>,
+}
+
+fn registry_path(dir: &Path) -> PathBuf {
+    dir.join("flint-mods.json")
+}
+
+fn read_registry(dir: &Path) -> ModRegistry {
+    fs::read_to_string(registry_path(dir))
+        .ok()
+        .and_then(|text| serde_json::from_str::<ModRegistry>(&text).ok())
+        .unwrap_or_default()
+}
+
+fn write_registry(dir: &Path, registry: &ModRegistry) {
+    let _ = fs::create_dir_all(dir);
+    if let Ok(json) = serde_json::to_string_pretty(registry) {
+        let tmp = registry_path(dir).with_extension("json.tmp");
+        if fs::write(&tmp, json).is_ok() {
+            let _ = fs::rename(&tmp, registry_path(dir));
+        }
+    }
+}
+
+fn mod_file_name(name: &str) -> String {
+    let safe = safe_file_name(name);
+    if safe.to_lowercase().ends_with(".jar") {
+        safe
+    } else {
+        format!("{}.jar", safe)
+    }
+}
+
+fn valid_mod_file_name(file_name: &str) -> bool {
+    let safe = safe_file_name(file_name);
+    safe == file_name
+        && (file_name.ends_with(".jar") || file_name.ends_with(".jar.disabled"))
+        && !file_name.contains("..")
+        && !file_name.starts_with('.')
+}
+
+fn base_jar_name(file_name: &str) -> String {
+    file_name.trim_end_matches(".disabled").to_string()
+}
+
+fn sha1_file_hex(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    Some(sha1_hex(&bytes))
+}
+
 #[tauri::command(rename_all = "snake_case")]
-async fn list_mods_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<ModEntry>, String> {
+async fn list_mods_dir(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+) -> Result<Vec<ModEntry>, String> {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
     let game_dir = state.game_dir.read().await.clone();
-    let dir = mods_dir(&game_dir);
+    let dir = mods_dir(&game_dir, &version_id);
+    let registry = read_registry(&dir);
     let mut out = Vec::new();
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.flatten() {
@@ -4555,20 +4737,35 @@ async fn list_mods_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Mod
                 continue;
             }
             let file_name = entry.file_name().to_string_lossy().to_string();
-            let enabled = !file_name.ends_with(".disabled");
-            if !(file_name.ends_with(".jar") || file_name.ends_with(".jar.disabled")) {
+            if !valid_mod_file_name(&file_name) {
                 continue;
             }
+            let enabled = !file_name.ends_with(".disabled");
             let size = entry.metadata().map(|meta| meta.len()).unwrap_or(0);
-            let name = file_name
-                .trim_end_matches(".disabled")
-                .trim_end_matches(".jar")
-                .to_string();
+            let base = base_jar_name(&file_name);
+            let short_name = base.trim_end_matches(".jar").to_string();
+            let meta = registry
+                .mods
+                .iter()
+                .find(|meta| meta.file_name == file_name || meta.base_name == base);
             out.push(ModEntry {
-                file_name,
-                name,
+                file_name: file_name.clone(),
+                name: meta
+                    .and_then(|meta| meta.title.clone())
+                    .unwrap_or(short_name.clone()),
                 size,
                 enabled,
+                project_id: meta.and_then(|meta| meta.project_id.clone()),
+                version_id: meta.and_then(|meta| meta.version_id.clone()),
+                version_number: meta.and_then(|meta| meta.version_number.clone()),
+                source: meta
+                    .map(|meta| meta.source.clone())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "local".to_string()),
+                title: meta.and_then(|meta| meta.title.clone()),
+                icon_url: meta.and_then(|meta| meta.icon_url.clone()),
+                update_available: false,
+                description: meta.and_then(|meta| meta.description.clone()),
             });
         }
     }
@@ -4579,197 +4776,147 @@ async fn list_mods_dir(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Mod
 #[tauri::command(rename_all = "snake_case")]
 async fn delete_mod(
     state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
     file_name: String,
 ) -> Result<(), String> {
-    let safe = safe_file_name(&file_name);
-    if safe != file_name || !safe.contains(".jar") {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    if !valid_mod_file_name(&file_name) {
         return Err("Invalid mod file name.".to_string());
     }
     let game_dir = state.game_dir.read().await.clone();
-    let path = mods_dir(&game_dir).join(&safe);
+    let dir = mods_dir(&game_dir, &version_id);
+    let path = dir.join(&file_name);
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("Could not remove the mod: {}", e))?;
     }
+    let mut registry = read_registry(&dir);
+    let base = base_jar_name(&file_name);
+    registry
+        .mods
+        .retain(|meta| meta.file_name != file_name && meta.base_name != base);
+    write_registry(&dir, &registry);
     Ok(())
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn set_mod_enabled(
     state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
     file_name: String,
     enabled: bool,
 ) -> Result<String, String> {
-    let safe = safe_file_name(&file_name);
-    if safe != file_name || !safe.contains(".jar") {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    if !valid_mod_file_name(&file_name) {
         return Err("Invalid mod file name.".to_string());
     }
     let game_dir = state.game_dir.read().await.clone();
-    let dir = mods_dir(&game_dir);
-    let current = dir.join(&safe);
+    let dir = mods_dir(&game_dir, &version_id);
+    let current = dir.join(&file_name);
     if !current.exists() {
         return Err("That mod is no longer in the mods folder.".to_string());
     }
-    let base = safe.trim_end_matches(".disabled");
+    let base = base_jar_name(&file_name);
     let next_name = if enabled {
-        base.trim_end_matches(".disabled").to_string()
-    } else if base.ends_with(".jar") {
-        format!("{}.disabled", base)
+        base.clone()
     } else {
-        format!("{}.jar.disabled", base)
+        format!("{}.disabled", base)
     };
     let next = dir.join(&next_name);
     if next.exists() && next != current {
         return Err(format!("{} already exists.", next_name));
     }
     fs::rename(&current, &next).map_err(|e| format!("Could not rename the mod: {}", e))?;
+    let mut registry = read_registry(&dir);
+    for meta in registry.mods.iter_mut() {
+        if meta.base_name == base || meta.file_name == file_name {
+            meta.file_name = next_name.clone();
+            meta.base_name = base.clone();
+        }
+    }
+    write_registry(&dir, &registry);
     Ok(next_name)
+}
+
+/// Remove any existing files for this project (enabled or disabled, any
+/// version, any filename) so an update can never leave a duplicate behind.
+fn remove_existing_project_files(dir: &Path, project_id: &str) {
+    let registry = read_registry(dir);
+    let mut bases_to_remove: HashSet<String> = HashSet::new();
+    for meta in registry.mods.iter() {
+        if meta.project_id.as_deref() == Some(project_id) {
+            bases_to_remove.insert(meta.base_name.clone());
+        }
+    }
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            let base = base_jar_name(&name);
+            if !bases_to_remove.contains(&base) {
+                continue;
+            }
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    // Registry entries are reconciled under MOD_REGISTRY_LOCK by
+    // `record_installed_mod`; concurrent installs for other projects are safe.
+}
+
+static MOD_REGISTRY_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn record_installed_mod(dir: &Path, base_name: &str, meta: ModMeta) {
+    let _guard = MOD_REGISTRY_LOCK.lock().await;
+    let mut registry = read_registry(dir);
+    registry
+        .mods
+        .retain(|existing| existing.base_name != base_name);
+    // No duplicate project entries.
+    if let Some(project_id) = &meta.project_id {
+        registry
+            .mods
+            .retain(|existing| existing.project_id.as_deref() != Some(project_id.as_str()));
+    }
+    registry.mods.push(meta);
+    write_registry(dir, &registry);
 }
 
 #[tauri::command(rename_all = "snake_case")]
 async fn install_mod(
     state: tauri::State<'_, Arc<AppState>>,
     app: tauri::AppHandle,
-    source: String,
     project_id: String,
     version_id: Option<String>,
     game_version: String,
     loader: String,
-    api_key: Option<String>,
+    instance_version: String,
 ) -> Result<Vec<String>, String> {
+    let instance_version = instance_version.trim().to_string();
+    if !valid_version_id(&instance_version) {
+        return Err("Invalid instance (version) id.".to_string());
+    }
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
-    let dir = mods_dir(&game_dir);
+    let dir = mods_dir(&game_dir, &instance_version);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut installed_files: Vec<String> = Vec::new();
     let mut progress_index = 0u64;
 
-    if source == "curseforge" {
-        let Some(key) = api_key.filter(|key| !key.trim().is_empty()) else {
-            return Err("CurseForge needs an API key. Add one in Settings → Mods.".to_string());
-        };
-        let file_id = match version_id {
-            Some(id) => id,
-            None => {
-                let mut url = reqwest::Url::parse(&format!(
-                    "https://api.curseforge.com/v1/mods/{}/files",
-                    project_id
-                ))
-                .map_err(|e| e.to_string())?;
-                {
-                    let mut params = url.query_pairs_mut();
-                    params.append_pair("pageSize", "1");
-                    params.append_pair("index", "0");
-                    if !game_version.is_empty() {
-                        params.append_pair("gameVersion", &game_version);
-                    }
-                    if let Some(loader_id) = curseforge_loader_id(&loader) {
-                        params.append_pair("modLoaderType", &loader_id.to_string());
-                    }
-                }
-                let text = http
-                    .get(url)
-                    .header("x-api-key", &key)
-                    .send()
-                    .await
-                    .map_err(|e| format!("Could not reach CurseForge: {}", e))?
-                    .error_for_status()
-                    .map_err(|e| format!("CurseForge returned an error: {}", e))?
-                    .text()
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                parsed
-                    .get("data")
-                    .and_then(|data| data.as_array())
-                    .and_then(|files| files.first())
-                    .and_then(|file| file.get("id"))
-                    .and_then(|id| id.as_u64())
-                    .ok_or_else(|| {
-                        "No CurseForge file matches this Minecraft version and loader.".to_string()
-                    })?
-                    .to_string()
-            }
-        };
-        let url = format!(
-            "https://api.curseforge.com/v1/mods/{}/files/{}",
-            project_id, file_id
-        );
-        let text = http
-            .get(url)
-            .header("x-api-key", key)
-            .send()
-            .await
-            .map_err(|e| format!("Could not reach CurseForge: {}", e))?
-            .error_for_status()
-            .map_err(|e| format!("CurseForge returned an error: {}", e))?
-            .text()
-            .await
-            .map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        let data = parsed
-            .get("data")
-            .ok_or_else(|| "CurseForge did not return file details.".to_string())?;
-        let file_name = safe_file_name(
-            data.get("fileName")
-                .and_then(|value| value.as_str())
-                .unwrap_or("mod.jar"),
-        );
-        let download_url = data
-            .get("downloadUrl")
-            .and_then(|value| value.as_str())
-            .map(|value| value.to_string())
-            .or_else(|| {
-                data.get("id").and_then(|value| value.as_u64()).map(|id| {
-                    format!(
-                        "https://edge.forgecdn.net/files/{}/{}/{}",
-                        id / 1000,
-                        id % 1000,
-                        file_name
-                    )
-                })
-            })
-            .ok_or_else(|| "CurseForge did not provide a download URL.".to_string())?;
-        let destination = dir.join(&file_name);
-        let expected_size = data
-            .get("fileLength")
-            .and_then(|value| value.as_u64())
-            .unwrap_or(0);
-        download_file(
-            &http,
-            &download_url,
-            &destination,
-            if expected_size > 0 {
-                Some(expected_size)
-            } else {
-                None
-            },
-            None,
-            Some(&DlProgress {
-                app: app.clone(),
-                stage: "mods".to_string(),
-                label: format!("Installing {}", file_name),
-                base: 0,
-                total: expected_size.max(1),
-                shared: None,
-            }),
-            None,
-        )
-        .await?;
-        installed_files.push(file_name);
-        return Ok(installed_files);
-    }
-
     // Modrinth. Follow required dependencies (Fabric API, etc.).
-    let mut queue: std::collections::VecDeque<(String, Option<String>)> =
+    let mut queue: std::collections::VecDeque<(String, Option<String>, bool)> =
         std::collections::VecDeque::new();
-    queue.push_back((project_id, version_id));
+    queue.push_back((project_id, version_id, false));
     let mut visited: HashSet<String> = HashSet::new();
-    while let Some((project, requested_version)) = queue.pop_front() {
+    while let Some((project, requested_version, as_dependency)) = queue.pop_front() {
         if !visited.insert(project.clone()) {
             continue;
         }
-        if visited.len() > 12 {
-            break;
+        if visited.len() > 32 {
+            return Err(
+                "Too many required dependencies; nothing further was installed.".to_string(),
+            );
         }
         let version = if let Some(id) = requested_version {
             let url = format!("https://api.modrinth.com/v2/version/{}", id);
@@ -4793,16 +4940,35 @@ async fn install_mod(
             latest_modrinth_version(&http, &project, &game_version, &loader).await?
         };
         let Some(version) = version else {
-            continue;
+            if !as_dependency {
+                return Err("No compatible version of this mod was found for this Minecraft version + loader.".to_string());
+            }
+            return Err(format!(
+                "A required dependency has no compatible version for this Minecraft version + loader (project {}).",
+                project
+            ));
         };
 
-        for dependency in version.required.clone() {
-            if !visited.contains(&dependency) {
-                queue.push_back((dependency, None));
-            }
+        let filename = mod_file_name(&version.file.filename);
+        let project_title = version.name.clone();
+        let sha1 = version.file.sha1.clone();
+        let version_number = version.version_number.clone();
+        let version_id_str = version.id.clone();
+        let required = version.required.clone();
+
+        let disabled_twin = dir.join(format!("{}.disabled", filename));
+        let enabled_twin = dir.join(&filename);
+        let had_disabled = disabled_twin.exists() && !enabled_twin.exists();
+
+        remove_existing_project_files(&dir, &project);
+        if enabled_twin.exists() {
+            let _ = fs::remove_file(&enabled_twin);
+        }
+        if disabled_twin.exists() {
+            let _ = fs::remove_file(&disabled_twin);
         }
 
-        let destination = dir.join(&version.file.filename);
+        let destination = dir.join(&filename);
         download_file(
             &http,
             &version.file.url,
@@ -4812,7 +4978,7 @@ async fn install_mod(
             Some(&DlProgress {
                 app: app.clone(),
                 stage: "mods".to_string(),
-                label: format!("Installing {}", version.file.filename),
+                label: format!("Installing {}", filename),
                 base: 0,
                 total: version.file.size.max(1),
                 shared: None,
@@ -4820,20 +4986,479 @@ async fn install_mod(
             None,
         )
         .await?;
+
+        // Verify + scan. Nothing suspicious is left enabled.
+        if let Some(expected) = sha1.as_deref() {
+            if let Some(actual) = sha1_file_hex(&destination) {
+                if !actual.eq_ignore_ascii_case(expected) {
+                    let _ = fs::remove_file(&destination);
+                    return Err(format!("Downloaded {} failed its SHA-1 check.", filename));
+                }
+            }
+        }
+        let safety = security::scan_mod_jar(&destination);
+        if !safety.ok {
+            let _ = fs::remove_file(&destination);
+            return Err(format!(
+                "Safety scan blocked {}: {}. Nothing was installed.",
+                filename,
+                safety.blocked.join("; ")
+            ));
+        }
+
+        let final_name = if had_disabled && !enabled_twin.exists() {
+            let disabled_name = format!("{}.disabled", filename);
+            let target = dir.join(&disabled_name);
+            if fs::rename(&destination, &target).is_ok() {
+                disabled_name
+            } else {
+                filename.clone()
+            }
+        } else {
+            filename.clone()
+        };
+
+        record_installed_mod(
+            &dir,
+            &filename,
+            ModMeta {
+                file_name: final_name.clone(),
+                base_name: filename.clone(),
+                project_id: Some(project.clone()),
+                version_id: Some(version_id_str),
+                version_number: Some(version_number),
+                source: "modrinth".to_string(),
+                title: Some(project_title.clone()),
+                icon_url: None,
+                description: None,
+                game_version: Some(game_version.clone()),
+                loader: Some(loader.clone()),
+                required,
+                installed_as_dependency: as_dependency,
+                sha1,
+            },
+        )
+        .await;
+
         progress_index += 1;
         emit_install(
             &app,
             "mods",
-            format!("Installed {}", version.file.filename),
+            format!("Installed {}", final_name),
             progress_index,
-            progress_index.max(1),
+            progress_index, // real count, never always-100
         );
-        installed_files.push(version.file.filename);
+        installed_files.push(final_name.clone());
+
+        for dependency in version.required.clone() {
+            if !visited.contains(&dependency) {
+                queue.push_back((dependency, None, true));
+            }
+        }
     }
     Ok(installed_files)
 }
 
+#[tauri::command(rename_all = "snake_case")]
+async fn check_mod_updates(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+    game_version: String,
+    loader: String,
+) -> Result<Vec<ModEntry>, String> {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let http = state.http.clone();
+    let dir = mods_dir(&game_dir, &version_id);
+    let registry = read_registry(&dir);
+    // Check Modrinth projects only; local jars have no update channel.
+    let projects: Vec<String> = registry
+        .mods
+        .iter()
+        .filter(|meta| meta.source == "modrinth")
+        .filter_map(|meta| meta.project_id.clone())
+        .collect();
+    let mut update_map: HashSet<String> = HashSet::new();
+    for project in projects {
+        let installed_version = registry
+            .mods
+            .iter()
+            .find(|meta| meta.project_id.as_deref() == Some(project.as_str()))
+            .and_then(|meta| meta.version_id.clone());
+        match latest_modrinth_version(&http, &project, &game_version, &loader).await {
+            Ok(Some(latest)) => {
+                if installed_version.as_deref() != Some(latest.id.as_str()) {
+                    update_map.insert(project.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    // Return refreshed list, marking projects whose newest version differs.
+    let mut entries = list_mods_dir(state, version_id).await?;
+    for entry in entries.iter_mut() {
+        if let Some(project) = &entry.project_id {
+            if update_map.contains(project) {
+                entry.update_available = true;
+            }
+        }
+    }
+    Ok(entries)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn update_mod(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+    project_id: String,
+    game_version: String,
+    loader: String,
+) -> Result<Vec<String>, String> {
+    install_mod(
+        state,
+        app,
+        project_id,
+        None,
+        game_version,
+        loader,
+        version_id,
+    )
+    .await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn scan_mods(
+    state: tauri::State<'_, Arc<AppState>>,
+    version_id: String,
+) -> Result<Vec<(String, security::ModSafetyReport)>, String> {
+    if !valid_version_id(&version_id) {
+        return Err("Invalid version id.".to_string());
+    }
+    let game_dir = state.game_dir.read().await.clone();
+    let dir = mods_dir(&game_dir, &version_id);
+    Ok(security::scan_mods_dir(&dir))
+}
+
 /// Required Modrinth dependency project ids for a project's newest version.
+
+// -----------------------------------------------------------------------------
+// Accounts: Microsoft + Ely.by + shared profile helpers
+// -----------------------------------------------------------------------------
+
+fn blank_profile(type_field: &str, name: String) -> Profile {
+    Profile {
+        id: Uuid::new_v4().to_string(),
+        name: name.clone(),
+        type_field: type_field.to_string(),
+        access_token: None,
+        username: Some(name),
+        uuid: None,
+        version: "latest-release".to_string(),
+        last_played: None,
+        avatar: None,
+        default: false,
+        refresh_token: None,
+        xuid: None,
+        client_id: None,
+        skin_url: None,
+        skin_variant: None,
+        cape_url: None,
+    }
+}
+
+async fn upsert_account(
+    state: tauri::State<'_, Arc<AppState>>,
+    mut profile: Profile,
+) -> Result<Profile, String> {
+    let mut profiles = list_profiles(state.clone()).await.map_err(|error| {
+        format!(
+            "Could not read the existing accounts file, so a new account was not created: {}",
+            error
+        )
+    })?;
+    if profiles.iter().any(|existing| {
+        existing.name.eq_ignore_ascii_case(&profile.name) && existing.id != profile.id
+    }) {
+        return Err("An account with that name already exists.".to_string());
+    }
+    for existing in profiles.iter_mut() {
+        existing.default = false;
+    }
+    profile.default = true;
+    profiles.push(profile.clone());
+    save_profiles(state.clone(), profiles).await?;
+    Ok(profile)
+}
+
+/// Best-effort session refresh for online profiles. Never logs token contents;
+/// failures leave the stored (possibly still valid) tokens untouched.
+async fn refresh_profile_auth(state: Arc<AppState>, profile_id: &str) {
+    // Read current profiles; skip silently when unreadable.
+    let path = {
+        let dir = state.game_dir.read().await;
+        profiles_path(&dir)
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut profiles) = serde_json::from_str::<Vec<Profile>>(&text) else {
+        return;
+    };
+    let Some(index) = profiles
+        .iter()
+        .position(|p| p.id == profile_id || p.name == profile_id)
+    else {
+        return;
+    };
+    let snapshot = profiles[index].clone();
+
+    match snapshot.type_field.as_str() {
+        "microsoft" => {
+            let Some(refresh_token) = snapshot.refresh_token.clone().filter(|t| !t.is_empty())
+            else {
+                return;
+            };
+            let Ok(client_id) = auth::microsoft_client_id(snapshot.client_id.clone()) else {
+                return;
+            };
+            let Ok(account) =
+                auth::microsoft_refresh(&state.http, &client_id, &refresh_token).await
+            else {
+                return;
+            };
+            let profile = &mut profiles[index];
+            profile.access_token = Some(account.access_token);
+            if account.refresh_token.is_some() {
+                profile.refresh_token = account.refresh_token;
+            }
+            if account.xuid.is_some() {
+                profile.xuid = account.xuid;
+            }
+            if account.skin_url.is_some() {
+                profile.skin_url = account.skin_url.clone();
+                profile.avatar = account.skin_url;
+            }
+            if account.skin_variant.is_some() {
+                profile.skin_variant = account.skin_variant;
+            }
+            let _ = persist_profiles(state.clone(), profiles).await;
+        }
+        "ely" => {
+            let Some(access_token) = snapshot.access_token.clone().filter(|t| !t.is_empty()) else {
+                return;
+            };
+            let client_token = snapshot.client_id.clone().unwrap_or_default();
+            let Ok(refreshed) =
+                auth::elyby_refresh(&state.http, &access_token, &client_token).await
+            else {
+                return;
+            };
+            let profile = &mut profiles[index];
+            profile.access_token = Some(refreshed);
+            let _ = persist_profiles(state.clone(), profiles).await;
+        }
+        _ => {}
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn microsoft_login_start(
+    state: tauri::State<'_, Arc<AppState>>,
+    client_id: Option<String>,
+) -> Result<auth::MicrosoftDeviceStart, String> {
+    let client_id = auth::microsoft_client_id(client_id)?;
+    auth::microsoft_device_start(&state.http, &client_id).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn microsoft_login_poll(
+    state: tauri::State<'_, Arc<AppState>>,
+    device_code: String,
+    client_id: Option<String>,
+    version: Option<String>,
+) -> Result<Option<Profile>, String> {
+    let client_id = auth::microsoft_client_id(client_id)?;
+    let account = match auth::microsoft_device_poll(&state.http, &client_id, &device_code).await? {
+        Some(account) => account,
+        None => return Ok(None),
+    };
+    let mut profile = blank_profile("microsoft", account.name.clone());
+    profile.username = Some(account.name.clone());
+    profile.uuid = Some(account.uuid.clone());
+    profile.access_token = Some(account.access_token.clone());
+    profile.refresh_token = account.refresh_token.clone();
+    profile.xuid = account.xuid.clone();
+    profile.client_id = Some(account.client_id.clone());
+    profile.skin_url = account.skin_url.clone();
+    profile.skin_variant = account.skin_variant.clone();
+    profile.avatar = account.skin_url.clone();
+    profile.version = version.unwrap_or_else(|| "latest-release".to_string());
+    let profile = upsert_account(state, profile).await?;
+    Ok(Some(profile))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn microsoft_refresh_profile(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+) -> Result<Vec<Profile>, String> {
+    refresh_profile_auth(state.inner().clone(), &profile_id).await;
+    list_profiles(state).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn microsoft_refresh_skin(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+) -> Result<Vec<Profile>, String> {
+    let profiles = list_profiles(state.clone()).await?;
+    let Some(index) = profiles
+        .iter()
+        .position(|p| p.id == profile_id || p.name == profile_id)
+    else {
+        return Err("Account not found.".to_string());
+    };
+    if profiles[index].type_field != "microsoft" {
+        return Err("That account is not a Microsoft account.".to_string());
+    }
+    let access_token = profiles[index]
+        .access_token
+        .clone()
+        .ok_or("Microsoft session is missing; sign in again.")?;
+    let (skin_url, skin_variant) = auth::microsoft_refresh_skin(&state.http, &access_token).await?;
+    let mut updated = profiles.clone();
+    if skin_url.is_some() {
+        updated[index].skin_url = skin_url.clone();
+        updated[index].avatar = skin_url;
+    }
+    if skin_variant.is_some() {
+        updated[index].skin_variant = skin_variant;
+    }
+    save_profiles(state.clone(), updated).await?;
+    list_profiles(state).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn microsoft_upload_skin(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+    path: String,
+    variant: String,
+) -> Result<Vec<Profile>, String> {
+    let profiles = list_profiles(state.clone()).await?;
+    let Some(index) = profiles
+        .iter()
+        .position(|p| p.id == profile_id || p.name == profile_id)
+    else {
+        return Err("Account not found.".to_string());
+    };
+    if profiles[index].type_field != "microsoft" {
+        return Err("Skin upload needs a Microsoft account.".to_string());
+    }
+    let access_token = profiles[index]
+        .access_token
+        .clone()
+        .ok_or("Microsoft session is missing; sign in again.")?;
+    let png_path = std::path::PathBuf::from(&path);
+    let extension = png_path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if extension != "png" {
+        return Err("Skins must be PNG files.".to_string());
+    }
+    let png_bytes = fs::read(&png_path).map_err(|e| format!("Could not read the PNG: {}", e))?;
+    if png_bytes.len() < 8 || png_bytes[..8] != [137, 80, 78, 71, 13, 10, 26, 10] {
+        return Err("That file is not a valid PNG skin.".to_string());
+    }
+    if png_bytes.len() > 4_000_000 {
+        return Err("Skin PNG is too large (max 4 MB).".to_string());
+    }
+    let file_name = png_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "skin.png".to_string());
+    let (skin_url, skin_variant) =
+        auth::microsoft_upload_skin(&state.http, &access_token, &variant, png_bytes, &file_name)
+            .await?;
+    let mut updated = profiles.clone();
+    if skin_url.is_some() {
+        updated[index].skin_url = skin_url.clone();
+        updated[index].avatar = skin_url;
+    }
+    updated[index].skin_variant = skin_variant.or(Some(if variant == "slim" {
+        "slim".to_string()
+    } else {
+        "classic".to_string()
+    }));
+    save_profiles(state.clone(), updated).await?;
+    list_profiles(state).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn elyby_login(
+    state: tauri::State<'_, Arc<AppState>>,
+    username: String,
+    password: String,
+    totp: Option<String>,
+    version: Option<String>,
+) -> Result<Profile, String> {
+    let account =
+        auth::elyby_authenticate(&state.http, &username, &password, totp.as_deref()).await?;
+    let mut profile = blank_profile("ely", account.name.clone());
+    profile.username = Some(account.name.clone());
+    profile.uuid = Some(account.uuid.clone());
+    profile.access_token = Some(account.access_token.clone());
+    profile.client_id = Some(account.client_token.clone()); // Ely.by clientToken
+    profile.version = version.unwrap_or_else(|| "latest-release".to_string());
+    // Skin + cape + model from Ely.by's skin server.
+    if let Ok(skin) = auth::elyby_skin_info(&state.http, &account.name).await {
+        profile.skin_url = skin.url.clone();
+        profile.avatar = skin.url.clone();
+        profile.skin_variant = Some(skin.model.clone());
+        profile.cape_url = skin.cape_url.clone();
+    }
+    upsert_account(state, profile).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn elyby_refresh_skin(
+    state: tauri::State<'_, Arc<AppState>>,
+    profile_id: String,
+) -> Result<Vec<Profile>, String> {
+    let profiles = list_profiles(state.clone()).await?;
+    let Some(index) = profiles
+        .iter()
+        .position(|p| p.id == profile_id || p.name == profile_id)
+    else {
+        return Err("Account not found.".to_string());
+    };
+    if profiles[index].type_field != "ely" {
+        return Err("That account is not an Ely.by account.".to_string());
+    }
+    let name = profiles[index].name.clone();
+    let skin = auth::elyby_skin_info(&state.http, &name).await?;
+    let mut updated = profiles.clone();
+    if skin.url.is_some() {
+        updated[index].skin_url = skin.url.clone();
+        updated[index].avatar = skin.url.clone();
+    }
+    updated[index].skin_variant = Some(skin.model.clone());
+    updated[index].cape_url = skin.cape_url.clone();
+    save_profiles(state.clone(), updated).await?;
+    list_profiles(state).await
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn elyby_skin(
+    state: tauri::State<'_, Arc<AppState>>,
+    name: String,
+) -> Result<auth::SkinInfo, String> {
+    auth::elyby_skin_info(&state.http, &name).await
+}
 
 // Restart the whole app (used after applying an update).
 #[tauri::command(rename_all = "snake_case")]
@@ -4865,7 +5490,6 @@ pub fn run() {
             set_game_dir,
             fetch_versions,
             fetch_patch_notes,
-            fetch_news,
             fetch_fabric_versions,
             fetch_quilt_versions,
             fetch_forge_versions,
@@ -4877,6 +5501,14 @@ pub fn run() {
             save_profiles,
             create_offline_profile,
             login_offline,
+            microsoft_login_start,
+            microsoft_login_poll,
+            microsoft_refresh_profile,
+            microsoft_refresh_skin,
+            microsoft_upload_skin,
+            elyby_login,
+            elyby_refresh_skin,
+            elyby_skin,
             launch_game,
             game_status,
             check_java_installed,
@@ -4890,6 +5522,7 @@ pub fn run() {
             open_logs_dir,
             open_game_dir,
             open_version_dir,
+            open_instance_dir,
             open_game_subdir,
             save_console_log,
             system_memory,
@@ -4898,6 +5531,9 @@ pub fn run() {
             list_mods_dir,
             delete_mod,
             set_mod_enabled,
+            check_mod_updates,
+            update_mod,
+            scan_mods,
             restart_app,
         ])
         .run(tauri::generate_context!())
@@ -4907,11 +5543,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        Library, VersionDetail, classifier_arch_allowed_for, compare_versions, is_gc_selector,
+        Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
         is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
         library_identity, maven_path, native_category, native_classifier_allowed_for,
-        neoforge_prefix, offline_uuid_for, safe_relative_path, sanitize_console_line,
-        valid_version_id,
+        neoforge_prefix, offline_uuid_for, safe_relative_path, valid_version_id,
     };
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -5012,6 +5647,10 @@ mod tests {
                 url: String::new(),
                 time: String::new(),
                 release_time: String::new(),
+                incomplete: false,
+                loader: "vanilla".to_string(),
+                base_version: None,
+                loader_version: None,
             },
             Version {
                 id: "26.4".to_string(),
@@ -5019,6 +5658,10 @@ mod tests {
                 url: String::new(),
                 time: String::new(),
                 release_time: "2026-12-01T00:00:00Z".to_string(),
+                incomplete: false,
+                loader: "vanilla".to_string(),
+                base_version: None,
+                loader_version: None,
             },
             Version {
                 id: "26.3".to_string(),
@@ -5026,6 +5669,10 @@ mod tests {
                 url: String::new(),
                 time: String::new(),
                 release_time: "2026-10-01T00:00:00Z".to_string(),
+                incomplete: false,
+                loader: "vanilla".to_string(),
+                base_version: None,
+                loader_version: None,
             },
         ];
         // Mirrors the comparator in list_versions. Must not panic and must put
@@ -5352,6 +5999,21 @@ mod tests {
     }
 
     #[test]
+    fn strips_real_inherited_gc_flags_only() {
+        assert!(super::is_inherited_gc_arg("-XX:+UseG1GC"));
+        assert!(super::is_inherited_gc_arg("-XX:-UseG1GC"));
+        assert!(super::is_inherited_gc_arg("-XX:+UseZGC"));
+        assert!(super::is_inherited_gc_arg("-XX:+ParallelRefProcEnabled"));
+        assert!(super::is_inherited_gc_arg(
+            "-XX:InitiatingHeapOccupancyPercent=15"
+        ));
+        assert!(!super::is_inherited_gc_arg("-XX:+UseCompressedOops"));
+        assert!(!super::is_inherited_gc_arg(
+            "-XX:+UnlockExperimentalVMOptions"
+        ));
+    }
+
+    #[test]
     fn matches_feature_rules_only_when_requested() {
         let rule = serde_json::json!({
             "action": "allow",
@@ -5361,47 +6023,5 @@ mod tests {
         assert!(!json_rule_matches(&rule, &features));
         features.insert("has_custom_resolution".to_string(), true);
         assert!(json_rule_matches(&rule, &features));
-    }
-
-    #[test]
-    fn strips_gc_selectors_without_touching_other_use_flags() {
-        for selector in [
-            "-XX:+UseG1GC",
-            "-XX:+UseZGC",
-            "-XX:-UseSerialGC",
-            "-XX:UseParallelGC",
-        ] {
-            assert!(is_gc_selector(selector), "{selector} should be stripped");
-        }
-        for other in [
-            "-XX:+UseCompactObjectHeaders",
-            "-XX:+UseStringDeduplication",
-            "-XX:G1NewSizePercent=20",
-            "-XX:+AlwaysPreTouch",
-        ] {
-            assert!(!is_gc_selector(other), "{other} must survive");
-        }
-    }
-
-    #[test]
-    fn turns_log4j_xml_into_readable_console_lines() {
-        assert_eq!(
-            sanitize_console_line(
-                r#"    <log4j:Message><![CDATA[Setting user: HSN_16]]></log4j:Message>"#
-            ),
-            Some("Setting user: HSN_16".to_string())
-        );
-        assert_eq!(
-            sanitize_console_line(
-                r#"    <log4j:Throwable><![CDATA[java.lang.RuntimeException: boom"#
-            ),
-            Some("java.lang.RuntimeException: boom".to_string())
-        );
-        assert_eq!(sanitize_console_line("  </log4j:Event>"), None);
-        assert_eq!(sanitize_console_line("  ]]></log4j:Throwable>"), None);
-        assert_eq!(
-            sanitize_console_line("libdecor-gtk-WARNING: Failed to initialize GTK"),
-            Some("libdecor-gtk-WARNING: Failed to initialize GTK".to_string())
-        );
     }
 }

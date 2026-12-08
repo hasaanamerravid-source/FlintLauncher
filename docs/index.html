@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       name="description"
-      content="FlintLauncher is an offline-first launcher for Minecraft: Java Edition. Install versions, add mods, read live patch notes, and launch — with your own local accounts."
+      content="FlintLauncher is a launcher for Minecraft: Java Edition. Install versions, add Modrinth mods, sign in with offline, Ely.by or Microsoft accounts, and launch — each version in its own instance folder."
     />
     <meta name="theme-color" content="#101010" />
-    <title>FlintLauncher — Offline-first Minecraft: Java Edition launcher</title>
+    <title>FlintLauncher — Minecraft: Java Edition launcher</title>
     <link rel="icon" type="image/png" href="assets/logo.png" />
     <link rel="stylesheet" href="style.css" />
   </head>
@@ -30,11 +30,12 @@
     <main id="top">
       <section class="hero">
         <div class="hero-copy">
-          <div class="eyebrow">Version 1.1.3</div>
-          <h1>Play Minecraft: Java Edition offline, with your own accounts.</h1>
+          <div class="eyebrow">Version 1.1.4</div>
+          <h1>Play Minecraft: Java Edition. Your accounts, your instances, your mods.</h1>
           <p>
             FlintLauncher installs, verifies, and launches Minecraft versions from
-            Mojang's real metadata — offline, fast, and with a local-only account system.
+            Mojang's real metadata, with offline, Ely.by, and Microsoft accounts, a Modrinth
+            mod library, and a separate instance folder for every version.
           </p>
           <div class="hero-actions">
             <a class="btn" href="https://github.com/hasaanamerravid-source/FlintLauncher/releases/latest">Download for Linux, Windows &amp; macOS</a>
@@ -45,13 +46,13 @@
           </p>
         </div>
         <figure class="hero-figure">
-          <img src="assets/screenshots/play.png" alt="FlintLauncher Play tab showing a real Minecraft version, account and live news" />
-          <figcaption>Play tab — real version, real account, live Mojang news</figcaption>
+          <img src="assets/screenshots/play.png" alt="FlintLauncher Play tab showing a real Minecraft version and account" />
+          <figcaption>Play tab — real version, real account, real playtime</figcaption>
         </figure>
       </section>
 
       <section id="features" class="section">
-        <h2>Everything the official launcher does, minus the accounts</h2>
+        <h2>Everything you need to install, mod, and launch</h2>
         <div class="feature-grid">
           <article class="card">
             <h3>Real installs</h3>
@@ -59,15 +60,15 @@
           </article>
           <article class="card">
             <h3>Mods library</h3>
-            <p>Search Modrinth (or CurseForge with a free API key), filter by your Minecraft version and loader, install with dependencies.</p>
+            <p>Search Modrinth, filter by your Minecraft version and loader, and install with required dependencies, SHA-1 verification, and update checks.</p>
           </article>
           <article class="card">
-            <h3>Live content</h3>
-            <p>Patch Notes and news come from Mojang's launcher content feed, newest first, cached for offline use. Nothing is invented.</p>
+            <h3>Accounts &amp; skins</h3>
+            <p>Offline profiles, Ely.by sign-in with skin, cape and model, and Microsoft device-code sign-in. Passwords are never saved.</p>
           </article>
           <article class="card">
-            <h3>Offline identity</h3>
-            <p>Local profiles with the vanilla offline UUID, migrated from older launcher formats, with a safe backup when an accounts file is unreadable.</p>
+            <h3>Per-version instances</h3>
+            <p>Every version keeps its own mods, saves, config, resource packs, shader packs, screenshots and logs. Versions, libraries and assets stay shared.</p>
           </article>
           <article class="card">
             <h3>Verify &amp; repair</h3>
@@ -85,7 +86,7 @@
         <p class="section-sub">Captured from the running app. These are real screens, not mockups.</p>
         <div class="shot-grid">
           <figure class="shot">
-            <img src="assets/screenshots/play.png" alt="FlintLauncher Play tab with a Minecraft version and live news" />
+            <img src="assets/screenshots/play.png" alt="FlintLauncher Play tab with a Minecraft version and account" />
             <figcaption>Play</figcaption>
           </figure>
           <figure class="shot">
@@ -118,7 +119,7 @@
           <a href="https://github.com/hasaanamerravid-source/FlintLauncher/releases/latest" target="_blank" rel="noreferrer">GitHub Releases</a>
           page. Builds are published for Windows, Linux, and macOS.
         </p>
-        <a class="btn" href="https://github.com/hasaanamerravid-source/FlintLauncher/releases/latest">Get FlintLauncher v1.1.3</a>
+        <a class="btn" href="https://github.com/hasaanamerravid-source/FlintLauncher/releases/latest">Get FlintLauncher v1.1.4</a>
       </section>
 
       <section id="setup" class="section">
@@ -126,8 +127,8 @@
         <ol class="setup-list">
           <li>Install a Java runtime: Java 8+ (modern versions want Java 25+).</li>
           <li>Download and open FlintLauncher for your platform.</li>
-          <li>Press PLAY — no sign-in required, offline mode by default.</li>
-          <li>Use Installations for new versions and Mods for the library.</li>
+          <li>Press PLAY — no sign-in required; offline accounts work out of the box.</li>
+          <li>Use Installations for new versions and Mods for the Modrinth library.</li>
         </ol>
       </section>
     </main>

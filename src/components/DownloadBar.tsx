@@ -35,8 +35,10 @@ function formatBytes(bytes: number): string {
 function formatEta(seconds: number | null): string {
   if (!seconds || !Number.isFinite(seconds)) return "";
   if (seconds < 60) return `${Math.ceil(seconds)}s left`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${Math.ceil(seconds % 60)}s left`;
+  const total = Math.ceil(seconds);
+  const minutes = Math.floor(total / 60);
+  const restSeconds = total % 60;
+  if (minutes < 60) return `${minutes}m ${restSeconds}s left`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m left`;
 }
 

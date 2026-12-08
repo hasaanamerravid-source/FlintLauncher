@@ -5,28 +5,44 @@ import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
-    title: "Mods tab",
-    text: "Search Modrinth (or CurseForge with a free API key) filtered to your Minecraft version and loader, install with required dependencies, and enable, disable, or delete installed mods. Add a CurseForge key in Settings → Mods.",
+    title: "Ely.by accounts + skins",
+    text: "Sign in with Ely.by (username/email + password, optional 2FA), pick up your skin, cape and classic/slim model, refresh from Ely.by, and launch with authlib-injector. Passwords are never saved.",
   },
   {
-    title: "Real Minecraft content",
-    text: "Patch Notes and news load from Mojang's launcher feed, newest first, cached for offline use, with an honest empty state. Nothing is invented, and the Realms tab is gone.",
+    title: "Microsoft accounts",
+    text: "Device-code Microsoft sign-in with Xbox Live + XSTS + Minecraft services, session refresh, profile skin display, PNG skin upload (classic/slim), and account removal. Requires an Azure app client ID.",
   },
   {
-    title: "Your offline identity is correct",
-    text: "Offline UUIDs match vanilla (MD5 of OfflinePlayer:<name>), existing accounts are repaired, and a corrupt accounts file is backed up instead of overwritten.",
+    title: "Skin system",
+    text: "Real skin rendering, current skin/source, model shown, Ely.by + Microsoft actions, offline honesty. No placeholder claims.",
   },
   {
-    title: "Partial installs can't hide",
-    text: "Native extraction uses a marker and staging, a half-written jar or folder isn't treated as installed, downloads keep counting progress, HTTP 416 resumes no longer fail, and one bad log line can't kill capture. Verify / Repair re-downloads a broken version.",
+    title: "Separate per-version instances",
+    text: "Every installed version gets its own mods, worlds, config, resource packs, shader packs, screenshots and logs. Versions, libraries and assets stay shared.",
   },
   {
-    title: "Steadier Java discovery",
-    text: "Java is found via JAVA_HOME, PATH, macOS java_home, and common install folders. Log4Shell copy is honest about which versions each flag actually protects.",
+    title: "Better mod library",
+    text: "Modrinth-only, verified SHA-1, required dependencies, no duplicate project versions, enable/disable/delete, filters, sorting, update checks, updates, per-project progress, and conservative safety scanning. CurseForge API + key removed.",
   },
   {
-    title: "Calmer, less-clipped UI",
-    text: "No Realms placeholder, no invented patch notes, on-theme scrollbars, clear keyboard focus, wrapped long text, reduced-motion support, and a smaller minimum window.",
+    title: "Cheat + malware protections",
+    text: "Shell-free process spawning, path validation, archive safety checks, known cheat-client blocking, malware-style marker scans, duplicate-mod protection, concurrent-install counter protection, and honest limits. Not an antivirus.",
+  },
+  {
+    title: "Better version management",
+    text: "Incomplete installs are listed and repairable, loader repair re-runs in place without deleting first, verified cached files are reused, loader labels are correct, per-instance folders are openable.",
+  },
+  {
+    title: "Cleaner UI",
+    text: "News cards removed, Buy as Gift removed, dead/fake buttons removed, placeholder copy removed, page copy/select/drag + browser shortcuts locked, style kept intact.",
+  },
+  {
+    title: "More wallpapers + slideshow",
+    text: "Ten new original backgrounds; choose any wallpaper; optional slideshow rotates through every available wallpaper.",
+  },
+  {
+    title: "Reliable downloads",
+    text: "Asset progress counts real completed bytes + files, failed attempts do not inflate, retries are not double counted, Log4j + loader caches are verified, totals are saturating.",
   },
 ];
 
@@ -48,8 +64,8 @@ function WhatsNewTab() {
           <span class="whatsnew-eyebrow">FLINTLAUNCHER · RELEASE NOTES</span>
           <h2>Version {APP_VERSION}</h2>
           <p>
-            A focused Java Edition launcher with offline accounts, explicit downloads, and signed
-            updates.
+            A focused Java Edition launcher with offline + online accounts, Ely.by + Microsoft skins,
+            per-version instances, verified mods, explicit downloads, and signed updates.
           </p>
         </div>
       </div>

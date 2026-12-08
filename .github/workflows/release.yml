@@ -102,22 +102,29 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** is the final bug-audit release: a correctness, security, and polish pass across the whole launcher.
+            **FlintLauncher v__VERSION__** (1.1.4): Ely.by + Microsoft, separate per-version instances, a better mod library, cleaner UI, security hardening, reliable downloads, more wallpapers, and verified repair.
 
-            **Fixed**
-            - Forge/NeoForge installers now create metadata under the version id the launcher remembers, run off the UI thread, and require a successful base install.
-            - Fabric/Quilt libraries are downloaded and put on the classpath; loader arguments merge with the base game instead of replacing them.
-            - The version list and `is_version_installed` verify the version JSON, client jar, and asset index, so partial or fake installs are never shown as installed. Every asset must download before an install completes.
-            - Downloaded files are checked by SHA-1 and size, retries/stall timeouts work, and completed files atomically replace their targets.
-            - Version ids and library paths from remote metadata are validated before touching disk; offline names are validated server-side with deterministic offline UUIDs.
-            - Modals respond to Escape/Tab only when topmost and restore focus; loader installs use the same confirmation dialog and Retry path as vanilla.
-            - The version picker uses Mojang's latest release instead of hard-coded ids; update buttons share state and show release notes.
-            - The accent colour applies to hovers, progress, and status, and the OS reduced-motion preference is respected.
+            **Accounts + skins**
+            - Ely.by sign-in (optional 2FA), skin/cape + classic/slim, authlib-injector launch, refresh; passwords are not saved.
+            - Microsoft device-code sign-in, Xbox Live + XSTS + Minecraft, refresh, skin display + PNG upload, classic/slim; requires an Azure client ID.
+            - Offline accounts remain; no silent "Player" account.
 
-            **Cleanup**
-            - Removed unused Tailwind, the dead curl installer fallback, and stale dependencies. TypeScript types now match the serialized Rust data.
+            **Instances**
+            - Every version has its own `instances/<version>/mods`, saves, config, resourcepacks, shaderpacks, screenshots and logs; versions/libraries/assets stay shared.
+            - Better version list: incomplete installs shown + repairable, loader repair in place, correct loader labels, instance folders.
 
-            Requires the Java runtime declared by each version. Offline accounts only. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
+            **Mods**
+            - Modrinth-only library; SHA-1 verification; required dependencies; no duplicates; enable/disable; update checks + updates; filters; sort; per-project progress; concurrent installs; conservative safety scans.
+            - CurseForge API + key removed.
+
+            **Cleaner + safer + downloads**
+            - News cards, Buy as Gift, dead/fake buttons + placeholder copy removed; styling preserved; page copy/select/drag + browser shortcuts locked.
+            - Shell-free commands, strict paths, archive checks, known cheat/malware marker blocking, concurrent-install counter protection. Not an antivirus.
+            - Accurate asset/download counters; no retry/double counting; verified caches; atomic writes.
+            - Ten new wallpapers; optional wallpaper slideshow.
+            - Version 1.1.4.
+
+            Requires the Java runtime declared by each version. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true

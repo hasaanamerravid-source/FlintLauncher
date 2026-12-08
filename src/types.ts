@@ -6,6 +6,10 @@ export interface McVersion {
   url: string;
   time: string;
   release_time: string;
+  incomplete?: boolean;
+  loader?: string;
+  base_version?: string;
+  loader_version?: string;
 }
 
 export interface VersionLatest {
@@ -62,7 +66,7 @@ export interface VersionDetail {
   javaVersion?: { component?: string; majorVersion?: number };
 }
 
-export type ProfileType = "microsoft" | "mojang" | "offline";
+export type ProfileType = "microsoft" | "mojang" | "offline" | "ely";
 
 export interface Profile {
   id: string;
@@ -75,6 +79,12 @@ export interface Profile {
   last_played?: string;
   avatar?: string;
   default: boolean;
+  refresh_token?: string | null;
+  xuid?: string | null;
+  client_id?: string | null;
+  skin_url?: string | null;
+  skin_variant?: string | null;
+  cape_url?: string | null;
 }
 
 export interface LaunchRequest {
@@ -149,24 +159,14 @@ export interface ModEntry {
   name: string;
   size: number;
   enabled: boolean;
-}
-
-export interface NewsEntry {
-  id: string;
-  title: string;
-  text: string;
-  date: string;
-  imageUrl: string;
-  url: string;
-}
-
-export interface NewsArticle {
-  id: string;
-  title: string;
-  teaser: string;
-  image: string;
-  url: string;
-  body: string[];
+  project_id?: string | null;
+  version_id?: string | null;
+  version_number?: string | null;
+  source?: string;
+  title?: string | null;
+  icon_url?: string | null;
+  update_available?: boolean;
+  description?: string | null;
 }
 
 export type Tab =

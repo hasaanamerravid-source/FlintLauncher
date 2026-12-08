@@ -1,18 +1,21 @@
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
-import { invoke } from "@tauri-apps/api/core";
 import {
+  checkModUpdates,
   installedMods,
   installedVersions,
-  modsBusy,
   refreshInstalledMods,
   removeMod,
+  scanMods,
   searchMods,
   selectedVersion,
   installMod,
   toggleMod,
+  updateMod,
+  openGameSubdir,
+  type ModSafetyReport,
 } from "../store";
-import type { ModHit } from "../types";
-import { ExternalLink, Search, Trash } from "./Icons";
+import type { ModEntry, ModHit } from "../types";
+import { Check, ExternalLink, Search, Trash } from "./Icons";
 
 interface VersionChoice {
   id: string;
@@ -21,6 +24,7 @@ interface VersionChoice {
 }
 
 const LOADERS = ["fabric", "quilt", "forge", "neoforge"] as const;
+const SORTS = ["relevance", "downloads", "follows", "newest", "updated"] as const;
 
 function parseVersionChoice(id: string): VersionChoice {
   const match = id.match(/^(.+?)-(fabric|quilt|forge|neoforge)-(.+)$/);
@@ -34,44 +38,67 @@ function formatDownloads(value: number) {
   return String(value);
 }
 
+function formatSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 function ModsTab() {
-  const [source, setSource] = createSignal<"modrinth" | "curseforge">("modrinth");
   const [query, setQuery] = createSignal("");
   const [results, setResults] = createSignal<ModHit[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [searched, setSearched] = createSignal(false);
   const [installError, setInstallError] = createSignal("");
+  const [instanceVersion, setInstanceVersion] = createSignal(selectedVersion());
   const [gameVersion, setGameVersion] = createSignal("");
   const [loader, setLoader] = createSignal("fabric");
-  const [busyProject, setBusyProject] = createSignal("");
+  const [busyProjects, setBusyProjects] = createSignal<Set<string>>(new Set());
+  const [sort, setSort] = createSignal<(typeof SORTS)[number]>("relevance");
+  const [installedQuery, setInstalledQuery] = createSignal("");
+  const [checkingUpdates, setCheckingUpdates] = createSignal(false);
+  const [scanning, setScanning] = createSignal(false);
+  const [scanReports, setScanReports] = createSignal<[string, ModSafetyReport][]>([]);
 
   const choices = createMemo<VersionChoice[]>(() =>
     installedVersions().map((version) => parseVersionChoice(version.id)),
   );
 
-  const moddableChoices = createMemo(() => choices().filter((choice) => choice.loader !== "vanilla"));
-
   onMount(() => {
-    void refreshInstalledMods();
     const current = parseVersionChoice(selectedVersion());
     const match =
       choices().find((choice) => choice.id === selectedVersion()) ??
-      moddableChoices()[0] ??
+      choices().find((choice) => choice.loader !== "vanilla") ??
       choices()[0];
-    setGameVersion(match?.game ?? current.game);
-    setLoader(match && match.loader !== "vanilla" ? match.loader : "fabric");
+    const instance = match?.id ?? current.id;
+    setInstanceVersion(instance);
+    syncFromInstance(instance);
+    void refreshInstalledMods(instance);
   });
 
-  const currentChoice = createMemo(() => {
-    const wantedGame = gameVersion();
-    const wantedLoader = loader();
-    return (
-      choices().find(
-        (choice) => choice.game === wantedGame && choice.loader === wantedLoader,
-      ) ??
-      moddableChoices().find((choice) => choice.game === wantedGame) ??
-      null
-    );
+  function syncFromInstance(id: string) {
+    const choice = parseVersionChoice(id);
+    setGameVersion(choice.game);
+    if (choice.loader !== "vanilla") setLoader(choice.loader);
+  }
+
+  function chooseInstance(id: string) {
+    setInstanceVersion(id);
+    syncFromInstance(id);
+    void refreshInstalledMods(id);
+  }
+
+  const visibleInstalled = createMemo(() => {
+    const q = installedQuery().toLowerCase().trim();
+    let list: ModEntry[] = installedMods();
+    if (q) {
+      list = list.filter(
+        (entry) =>
+          entry.name.toLowerCase().includes(q) ||
+          entry.file_name.toLowerCase().includes(q) ||
+          (entry.title ?? "").toLowerCase().includes(q),
+      );
+    }
+    return list;
   });
 
   async function runSearch() {
@@ -81,45 +108,111 @@ function ModsTab() {
     setLoading(true);
     try {
       const hits = await searchMods({
-        source: source(),
         query: query().trim(),
         gameVersion: gameVersion(),
         loader: loader(),
+        sort: sort(),
       });
       setResults(hits);
       setSearched(true);
+    } catch (e) {
+      setResults([]);
+      setSearched(true);
+      setInstallError(String(e));
     } finally {
       setLoading(false);
     }
   }
 
+  function markBusy(id: string, value: boolean) {
+    setBusyProjects((current) => {
+      const next = new Set(current);
+      if (value) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   async function install(hit: ModHit) {
-    setBusyProject(hit.id);
+    if (busyProjects().has(hit.id)) return; // per-project; other mods can install
+    markBusy(hit.id, true);
     setInstallError("");
     try {
       await installMod({
-        source: hit.source,
         projectId: hit.id,
+        gameVersion: gameVersion(),
+        loader: loader(),
+        instanceVersion: instanceVersion(),
+      });
+    } catch (e) {
+      setInstallError(String(e));
+    } finally {
+      markBusy(hit.id, false);
+    }
+  }
+
+  async function checkUpdates() {
+    if (checkingUpdates()) return;
+    setCheckingUpdates(true);
+    setInstallError("");
+    try {
+      await checkModUpdates({
+        versionId: instanceVersion(),
         gameVersion: gameVersion(),
         loader: loader(),
       });
     } finally {
-      setBusyProject("");
+      setCheckingUpdates(false);
+    }
+  }
+
+  async function applyUpdate(entry: ModEntry) {
+    if (!entry.project_id) return;
+    if (busyProjects().has(entry.project_id)) return;
+    markBusy(entry.project_id, true);
+    try {
+      await updateMod({
+        versionId: instanceVersion(),
+        projectId: entry.project_id,
+        gameVersion: gameVersion(),
+        loader: loader(),
+      });
+      await checkModUpdates({
+        versionId: instanceVersion(),
+        gameVersion: gameVersion(),
+        loader: loader(),
+      }).catch(() => []);
+    } catch (e) {
+      setInstallError(String(e));
+    } finally {
+      markBusy(entry.project_id, false);
+    }
+  }
+
+  async function runSafetyScan() {
+    if (scanning()) return;
+    setScanning(true);
+    try {
+      setScanReports(await scanMods(instanceVersion()));
+    } finally {
+      setScanning(false);
     }
   }
 
   function openModsFolder() {
-    void invoke("open_game_subdir", { subdir: "mods" });
+    void openGameSubdir("mods", instanceVersion());
   }
+
+  const updateCount = createMemo(() => installedMods().filter((m) => m.update_available).length);
 
   return (
     <div class="page">
       <div class="page-header">
         <div>
-          <div class="page-eyebrow">JAVA EDITION</div>
           <h1 class="page-title">Mods</h1>
           <p class="page-subtitle">
-            Install mods from Modrinth (or CurseForge with an API key) into your game's mods folder.
+            Install verified mods from Modrinth into a per-version mods folder. Each installed
+            version keeps its own mods, worlds, configs, packs, screenshots and logs.
           </p>
         </div>
         <button type="button" class="btn btn--ghost" onClick={openModsFolder}>
@@ -129,10 +222,10 @@ function ModsTab() {
       </div>
 
       <Show
-        when={moddableChoices().length > 0}
+        when={choices().length > 0}
         fallback={
           <div class="empty-state">
-            <div class="empty-state-title">No modded versions installed</div>
+            <div class="empty-state-title">No versions installed</div>
             <p class="empty-state-text">
               Install Fabric, Quilt, Forge, or NeoForge from Installations first, then come back to
               add mods. Mods only load on a modded version.
@@ -141,22 +234,16 @@ function ModsTab() {
         }
       >
         <div class="mods-toolbar">
-          <div class="mods-source">
-            <button
-              type="button"
-              classList={{ "mods-source-btn": true, active: source() === "modrinth" }}
-              onClick={() => setSource("modrinth")}
+          <label class="mods-select">
+            <span>Instance</span>
+            <select
+              class="select-input"
+              value={instanceVersion()}
+              onChange={(event) => chooseInstance(event.currentTarget.value)}
             >
-              Modrinth
-            </button>
-            <button
-              type="button"
-              classList={{ "mods-source-btn": true, active: source() === "curseforge" }}
-              onClick={() => setSource("curseforge")}
-            >
-              CurseForge
-            </button>
-          </div>
+              <For each={choices()}>{(choice) => <option value={choice.id}>{choice.id}</option>}</For>
+            </select>
+          </label>
 
           <label class="mods-select">
             <span>Game version</span>
@@ -165,9 +252,12 @@ function ModsTab() {
               value={gameVersion()}
               onChange={(event) => setGameVersion(event.currentTarget.value)}
             >
-              <For each={[...new Set(moddableChoices().map((choice) => choice.game))]}>
+              <For each={[...new Set(choices().map((choice) => choice.game))]}>
                 {(game) => <option value={game}>{game}</option>}
               </For>
+              <Show when={gameVersion() && !choices().some((choice) => choice.game === gameVersion())}>
+                <option value={gameVersion()}>{gameVersion()}</option>
+              </Show>
             </select>
           </label>
 
@@ -178,9 +268,18 @@ function ModsTab() {
               value={loader()}
               onChange={(event) => setLoader(event.currentTarget.value)}
             >
-              <For each={LOADERS}>
-                {(name) => <option value={name}>{name}</option>}
-              </For>
+              <For each={LOADERS}>{(name) => <option value={name}>{name}</option>}</For>
+            </select>
+          </label>
+
+          <label class="mods-select">
+            <span>Sort</span>
+            <select
+              class="select-input"
+              value={sort()}
+              onChange={(event) => setSort(event.currentTarget.value as (typeof SORTS)[number])}
+            >
+              <For each={SORTS}>{(name) => <option value={name}>{name}</option>}</For>
             </select>
           </label>
 
@@ -205,16 +304,15 @@ function ModsTab() {
           </form>
         </div>
 
-        <Show when={currentChoice()}>
-          <p class="mods-target-note">
-            Installing for <strong>Minecraft {gameVersion()}</strong> with{" "}
-            <strong>{loader()}</strong>. Mods are shared in <code>mods/</code>, so keep one loader
-            per mod set.
-          </p>
-        </Show>
+        <p class="mods-target-note">
+          Installing for <strong>Minecraft {gameVersion()}</strong> with <strong>{loader()}</strong>{" "}
+          into <code>instances/{instanceVersion()}/mods/</code>.
+        </p>
 
         <Show when={installError()}>
-          <div class="inline-error">{installError()}</div>
+          <div class="inline-error" role="alert">
+            {installError()}
+          </div>
         </Show>
 
         <div class="mods-columns">
@@ -222,7 +320,9 @@ function ModsTab() {
             <div class="mods-section-head">
               <h2>Available mods</h2>
               <Show when={searched()}>
-                <span>{results().length} result{results().length === 1 ? "" : "s"}</span>
+                <span>
+                  {results().length} result{results().length === 1 ? "" : "s"}
+                </span>
               </Show>
             </div>
 
@@ -241,7 +341,12 @@ function ModsTab() {
               >
                 <Show
                   when={results().length > 0}
-                  fallback={<p class="mods-hint">No mods matched that search.</p>}
+                  fallback={
+                    <p class="mods-hint">
+                      No mods matched that search. Clear the query or check the Minecraft version +
+                      loader.
+                    </p>
+                  }
                 >
                   <div class="mods-results">
                     <For each={results()}>
@@ -266,12 +371,10 @@ function ModsTab() {
                               <button
                                 type="button"
                                 class="btn btn--small"
-                                disabled={modsBusy() || busyProject() === hit.id}
+                                disabled={busyProjects().has(hit.id)}
                                 onClick={() => void install(hit)}
                               >
-                                {busyProject() === hit.id || modsBusy()
-                                  ? "Installing…"
-                                  : "Install"}
+                                {busyProjects().has(hit.id) ? "Installing…" : "Install"}
                               </button>
                             </div>
                           </div>
@@ -287,35 +390,91 @@ function ModsTab() {
           <section class="mods-section">
             <div class="mods-section-head">
               <h2>Installed</h2>
-              <span>{installedMods().length} file{installedMods().length === 1 ? "" : "s"}</span>
+              <span>
+                {installedMods().length} file{installedMods().length === 1 ? "" : "s"}
+                <Show when={updateCount() > 0}> · {updateCount()} update{updateCount() === 1 ? "" : "s"}</Show>
+              </span>
             </div>
+
+            <div class="mods-toolbar mods-toolbar--compact">
+              <input
+                class="text-input"
+                type="search"
+                placeholder="Filter installed…"
+                value={installedQuery()}
+                onInput={(event) => setInstalledQuery(event.currentTarget.value)}
+                aria-label="Filter installed mods"
+              />
+              <button
+                type="button"
+                class="btn btn--small btn--ghost"
+                disabled={checkingUpdates()}
+                onClick={() => void checkUpdates()}
+              >
+                <Check size={14} />
+                {checkingUpdates() ? "Checking…" : "Check for updates"}
+              </button>
+              <button
+                type="button"
+                class="btn btn--small btn--ghost"
+                disabled={scanning()}
+                onClick={() => void runSafetyScan()}
+              >
+                {scanning() ? "Scanning…" : "Scan installed"}
+              </button>
+            </div>
+
             <Show
-              when={installedMods().length > 0}
-              fallback={<p class="mods-hint">No mods installed yet.</p>}
+              when={visibleInstalled().length > 0}
+              fallback={
+                <p class="mods-hint">
+                  {installedMods().length === 0
+                    ? "No mods installed yet."
+                    : `No installed mods match “${installedQuery()}”. Clear the filter.`}
+                </p>
+              }
             >
               <div class="installed-mods">
-                <For each={installedMods()}>
+                <For each={visibleInstalled()}>
                   {(entry) => (
                     <div class="installed-mod" classList={{ disabled: !entry.enabled }}>
                       <div class="installed-mod-body">
-                        <span class="installed-mod-name">{entry.name}</span>
+                        <span class="installed-mod-name">
+                          {entry.title || entry.name}
+                          <Show when={entry.version_number}>
+                            {" "}
+                            <span class="tag-chip">{entry.version_number}</span>
+                          </Show>
+                        </span>
                         <span class="installed-mod-meta">
-                          {(entry.size / 1024 / 1024).toFixed(1)} MB ·{" "}
-                          {entry.enabled ? "enabled" : "disabled"}
+                          {formatSize(entry.size)} · {entry.enabled ? "enabled" : "disabled"}
+                          <Show when={entry.source === "modrinth"}> · Modrinth</Show>
+                          <Show when={!entry.source || entry.source === "local"}> · local</Show>
+                          <Show when={entry.update_available}> · update available</Show>
                         </span>
                       </div>
+                      <Show when={entry.update_available && entry.project_id}>
+                        <button
+                          type="button"
+                          class="btn btn--small"
+                          disabled={busyProjects().has(entry.project_id ?? "")}
+                          onClick={() => void applyUpdate(entry)}
+                        >
+                          Update
+                        </button>
+                      </Show>
                       <button
                         type="button"
                         class="btn btn--small btn--ghost"
-                        onClick={() => void toggleMod(entry)}
+                        onClick={() => void toggleMod(entry, instanceVersion())}
                       >
                         {entry.enabled ? "Disable" : "Enable"}
                       </button>
                       <button
                         type="button"
                         class="icon-btn"
-                        aria-label={`Delete ${entry.name}`}
-                        onClick={() => void removeMod(entry)}
+                        aria-label={`Delete ${entry.title || entry.name}`}
+                        onClick={() => void removeMod(entry, instanceVersion())}
                       >
                         <Trash size={14} />
                       </button>
@@ -324,10 +483,32 @@ function ModsTab() {
                 </For>
               </div>
             </Show>
-            <Show when={source() === "curseforge"}>
-              <p class="mods-hint">
-                CurseForge search needs a free API key. Add it in Settings → Mods.
-              </p>
+
+            <Show when={scanReports().length > 0}>
+              <div class="mods-safety-report">
+                <h3>Safety scan</h3>
+                <p class="mods-hint">
+                  Conservative checks only; this is not an antivirus. Install mods you trust.
+                </p>
+                <For each={scanReports()}>
+                  {([file, report]) => (
+                    <div class="mods-safety-row" classList={{ blocked: !report.ok }}>
+                      <strong>{file}</strong>
+                      <span>{report.summary}</span>
+                      <Show when={report.blocked.length > 0}>
+                        <ul>
+                          <For each={report.blocked}>{(finding) => <li>{finding}</li>}</For>
+                        </ul>
+                      </Show>
+                      <Show when={report.warnings.length > 0}>
+                        <ul>
+                          <For each={report.warnings.slice(0, 5)}>{(finding) => <li>{finding}</li>}</For>
+                        </ul>
+                      </Show>
+                    </div>
+                  )}
+                </For>
+              </div>
             </Show>
           </section>
         </div>

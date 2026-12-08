@@ -1,10 +1,18 @@
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import {
+  accountKind,
+  addElybyAccount,
   addOfflineAccount,
   deleteProfile,
+  error,
+  microsoftClientId,
+  microsoftLoginComplete,
+  microsoftLoginStart,
+  openExternal,
   profile,
   profiles,
   setActiveProfile,
+  updateMicrosoftClientId,
 } from "../store";
 import type { Profile } from "../types";
 import { Check, Close, Plus, Trash } from "./Icons";
@@ -17,16 +25,30 @@ interface AccountMenuProps {
 }
 
 function AccountMenu(props: AccountMenuProps) {
+  // Offline
   const [name, setName] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
   const [validation, setValidation] = createSignal("");
+  // Ely.by
+  const [elyUsername, setElyUsername] = createSignal("");
+  const [elyPassword, setElyPassword] = createSignal("");
+  const [elyTotp, setElyTotp] = createSignal("");
+  const [elyBusy, setElyBusy] = createSignal(false);
+  const [elyError, setElyError] = createSignal("");
+  // Microsoft
+  const [microsoftBusy, setMicrosoftBusy] = createSignal(false);
+  const [microsoftCancelled, setMicrosoftCancelled] = createSignal(false);
+  const [microsoftError, setMicrosoftError] = createSignal("");
+  const [microsoftUserCode, setMicrosoftUserCode] = createSignal("");
+  const [microsoftVerificationUri, setMicrosoftVerificationUri] = createSignal("");
+  const [microsoftMessage, setMicrosoftMessage] = createSignal("");
+  const [clientIdInput, setClientIdInput] = createSignal(microsoftClientId());
+  // shared
+  const [busy, setBusy] = createSignal(false);
   const [pendingDelete, setPendingDelete] = createSignal<Profile | null>(null);
   const [deleting, setDeleting] = createSignal(false);
 
   onMount(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      // The delete confirmation handles its own Escape key, and an open modal
-      // owns Escape so the menu cannot close behind it.
       if (event.key === "Escape" && props.open && !pendingDelete() && !hasOpenModal())
         props.onClose();
     };
@@ -34,7 +56,7 @@ function AccountMenu(props: AccountMenuProps) {
     onCleanup(() => document.removeEventListener("keydown", onKeyDown));
   });
 
-  async function submit(event: Event) {
+  async function submitOffline(event: Event) {
     event.preventDefault();
     const trimmed = name().trim();
     if (!/^[A-Za-z0-9_]{3,16}$/.test(trimmed)) {
@@ -46,6 +68,62 @@ function AccountMenu(props: AccountMenuProps) {
     const created = await addOfflineAccount(trimmed);
     setBusy(false);
     if (created) setName("");
+  }
+
+  async function submitElyby(event: Event) {
+    event.preventDefault();
+    if (!elyUsername().trim() || !elyPassword()) {
+      setElyError("Enter your Ely.by username or email and password.");
+      return;
+    }
+    setElyBusy(true);
+    setElyError("");
+    const created = await addElybyAccount({
+      username: elyUsername(),
+      password: elyPassword(),
+      totp: elyTotp(),
+    });
+    // Never retain the password after attempting sign-in.
+    setElyPassword("");
+    setElyTotp("");
+    setElyBusy(false);
+    if (created) {
+      setElyUsername("");
+      props.onClose();
+    } else {
+      setElyError(error() ?? "Ely.by sign-in failed. Check your username, password, and 2FA code.");
+    }
+  }
+
+  async function submitMicrosoft(event: Event) {
+    event.preventDefault();
+    if (microsoftBusy()) return;
+    const clientId = clientIdInput().trim();
+    if (clientId !== microsoftClientId()) updateMicrosoftClientId(clientId);
+    setMicrosoftBusy(true);
+    setMicrosoftCancelled(false);
+    setMicrosoftError("");
+    setMicrosoftUserCode("");
+    setMicrosoftVerificationUri("");
+    setMicrosoftMessage("");
+    try {
+      const start = await microsoftLoginStart(clientId || microsoftClientId());
+      setMicrosoftUserCode(start.user_code);
+      setMicrosoftVerificationUri(start.verification_uri);
+      setMicrosoftMessage(start.message);
+      void openExternal(start.verification_uri);
+      const created = await microsoftLoginComplete({
+        start,
+        shouldCancel: () => microsoftCancelled(),
+      });
+      if (created) props.onClose();
+      else if (!microsoftCancelled() && error()) setMicrosoftError(error() ?? "");
+    } catch (e) {
+      setMicrosoftError(String(e));
+    } finally {
+      setMicrosoftBusy(false);
+      setMicrosoftCancelled(false);
+    }
   }
 
   async function confirmDelete() {
@@ -61,7 +139,7 @@ function AccountMenu(props: AccountMenuProps) {
     <>
       <Show when={props.open}>
         <div class="menu-backdrop" onClick={props.onClose} />
-        <div class="account-menu" role="dialog" aria-label="Offline accounts">
+        <div class="account-menu account-menu--wide" role="dialog" aria-modal="true" aria-label="Accounts">
           <div class="account-menu-head">
             <span>ACCOUNTS</span>
             <button type="button" class="icon-button" onClick={props.onClose} aria-label="Close">
@@ -74,7 +152,8 @@ function AccountMenu(props: AccountMenuProps) {
               when={profiles().length > 0}
               fallback={
                 <div class="account-menu-empty">
-                  No offline accounts yet. Create one below to play without signing in.
+                  No accounts yet. Create an offline profile, sign in with Ely.by, or add a Microsoft
+                  account.
                 </div>
               }
             >
@@ -95,7 +174,7 @@ function AccountMenu(props: AccountMenuProps) {
                       <img class="account-row-avatar" src={account.avatar || steve} alt="" />
                       <span class="account-row-copy">
                         <span class="account-row-name">{account.name}</span>
-                        <span class="account-row-kind">Offline profile</span>
+                        <span class="account-row-kind">{accountKind(account)} account</span>
                       </span>
                       <Show when={account.id === profile()?.id}>
                         <span class="account-row-check">
@@ -118,37 +197,126 @@ function AccountMenu(props: AccountMenuProps) {
             </Show>
           </div>
 
-          <form class="account-form" onSubmit={submit}>
-            <label class="account-form-label" for="offline-username">
-              ADD OFFLINE ACCOUNT
-            </label>
-            <div class="account-form-row">
-              <input
-                id="offline-username"
-                class="text-input"
-                value={name()}
-                maxlength="16"
-                placeholder="Username"
-                autocomplete="off"
-                spellcheck={false}
-                onInput={(event) => setName(event.currentTarget.value)}
-              />
-              <button
-                type="submit"
-                class="btn btn--primary btn--square"
-                disabled={busy()}
-                title="Create offline account"
-              >
-                <Plus size={17} />
-              </button>
-            </div>
-            <Show when={validation()}>
-              <p class="form-error">{validation()}</p>
-            </Show>
-          </form>
+          <div class="account-menu-sections">
+            {/* Offline */}
+            <form class="account-form" onSubmit={submitOffline}>
+              <label class="account-form-label" for="offline-username">
+                ADD OFFLINE ACCOUNT
+              </label>
+              <div class="account-form-row">
+                <input
+                  id="offline-username"
+                  class="text-input"
+                  value={name()}
+                  maxlength="16"
+                  placeholder="Username"
+                  autocomplete="off"
+                  spellcheck={false}
+                  onInput={(event) => setName(event.currentTarget.value)}
+                />
+                <button
+                  type="submit"
+                  class="btn btn--primary btn--square"
+                  disabled={busy()}
+                  title="Create offline account"
+                  aria-label="Create offline account"
+                >
+                  <Plus size={17} />
+                </button>
+              </div>
+              <Show when={validation()}>
+                <p class="form-error">{validation()}</p>
+              </Show>
+            </form>
+
+            {/* Ely.by */}
+            <form class="account-form" onSubmit={submitElyby}>
+              <label class="account-form-label" for="ely-username">
+                ADD ELY.BY ACCOUNT
+              </label>
+              <div class="account-form-stack">
+                <input
+                  id="ely-username"
+                  class="text-input"
+                  value={elyUsername()}
+                  placeholder="Ely.by username or email"
+                  autocomplete="username"
+                  spellcheck={false}
+                  onInput={(event) => setElyUsername(event.currentTarget.value)}
+                />
+                <input
+                  class="text-input"
+                  type="password"
+                  value={elyPassword()}
+                  placeholder="Password"
+                  autocomplete="current-password"
+                  onInput={(event) => setElyPassword(event.currentTarget.value)}
+                />
+                <input
+                  class="text-input"
+                  value={elyTotp()}
+                  placeholder="2FA code (if enabled)"
+                  autocomplete="one-time-code"
+                  inputmode="numeric"
+                  onInput={(event) => setElyTotp(event.currentTarget.value)}
+                />
+                <button type="submit" class="btn btn--primary" disabled={elyBusy()}>
+                  {elyBusy() ? "Signing in…" : "Sign in with Ely.by"}
+                </button>
+              </div>
+              <Show when={elyError()}>
+                <p class="form-error">{elyError()}</p>
+              </Show>
+            </form>
+
+            {/* Microsoft */}
+            <form class="account-form" onSubmit={submitMicrosoft}>
+              <label class="account-form-label" for="microsoft-client-id-inline">
+                ADD MICROSOFT ACCOUNT
+              </label>
+              <div class="account-form-stack">
+                <input
+                  id="microsoft-client-id-inline"
+                  class="text-input"
+                  value={clientIdInput()}
+                  placeholder="Azure application (client) ID"
+                  spellcheck={false}
+                  onInput={(event) => setClientIdInput(event.currentTarget.value)}
+                />
+                <button type="submit" class="btn btn--primary" disabled={microsoftBusy()}>
+                  {microsoftBusy() ? "Waiting for Microsoft…" : "Sign in with Microsoft"}
+                </button>
+              </div>
+              <Show when={microsoftUserCode()}>
+                <div class="microsoft-device-code">
+                  <p>Enter this code at Microsoft:</p>
+                  <code class="device-code">{microsoftUserCode()}</code>
+                  <p class="form-hint">{microsoftMessage()}</p>
+                  <button
+                    type="button"
+                    class="link-button"
+                    onClick={() => void openExternal(microsoftVerificationUri())}
+                  >
+                    Open Microsoft sign-in
+                  </button>
+                  <button
+                    type="button"
+                    class="btn btn--ghost btn--small"
+                    onClick={() => setMicrosoftCancelled(true)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </Show>
+              <Show when={microsoftError()}>
+                <p class="form-error">{microsoftError()}</p>
+              </Show>
+            </form>
+          </div>
 
           <p class="account-menu-note">
-            Offline accounts are stored on this computer. No Microsoft or Mojang sign-in is used.
+            Accounts are stored on this computer. Passwords are never saved; Ely.by and Microsoft
+            session tokens stay on this machine and are only sent to their own sign-in services.
           </p>
         </div>
       </Show>
@@ -156,7 +324,7 @@ function AccountMenu(props: AccountMenuProps) {
       <Show when={pendingDelete()}>
         {(account) => (
           <Modal
-            title="Delete offline account"
+            title={`Delete ${accountKind(account())} account`}
             subtitle="This removes the profile from this computer only."
             width="420px"
             onClose={() => {
@@ -165,7 +333,7 @@ function AccountMenu(props: AccountMenuProps) {
           >
             <p class="install-state-text">
               Delete <strong>{account().name}</strong>? The account will no longer be available in
-              this launcher. Game files and worlds are not touched.
+              this launcher. Game files, worlds, mods, and per-instance data are not touched.
             </p>
             <div class="modal-actions">
               <button

@@ -1,5 +1,6 @@
 import { Show } from "solid-js";
 import {
+  accountKindLabel,
   accountMenuOpen,
   currentTab,
   profile,
@@ -50,7 +51,7 @@ function Sidebar() {
         </Show>
         <span class="account-copy">
           <span class="account-name">{profile()?.name ?? "Add account"}</span>
-          <span class="account-kind">{profile() ? "Offline account" : "Play without signing in"}</span>
+          <span class="account-kind">{profile() ? accountKindLabel(profile()) : "Play without signing in"}</span>
         </span>
         <ChevronDown size={16} class="account-chevron" />
       </button>
@@ -58,7 +59,8 @@ function Sidebar() {
       <nav class="game-nav" aria-label="Games">
         <button
           type="button"
-          class="game-item game-item--active"
+          class="game-item"
+          classList={{ "game-item--active": currentTab() !== "settings" && currentTab() !== "whats-new" }}
           aria-current={currentTab() === "play" ? "page" : undefined}
           onClick={() => setCurrentTab("play")}
         >

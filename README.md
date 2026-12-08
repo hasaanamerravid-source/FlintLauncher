@@ -15,24 +15,54 @@
 ## What it does
 
 - **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
-- **Customizable.** Accent color, sixteen official Minecraft Play-page backgrounds, reduced motion, news cards, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
-- **Offline accounts.** Create, switch, and delete local profiles without Microsoft or Mojang sign-in. Names are validated as 3 to 16 letters, numbers, or underscores.
+- **Customizable.** Accent color, 26 sharp Play-page backgrounds, optional wallpaper slideshow, reduced motion, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
+- **Offline, Ely.by, and Microsoft accounts.** Create, switch, and delete local profiles; sign in with Ely.by skins or Microsoft; custom skin support where the provider allows it. Offline names are validated as 3 to 16 letters, numbers, or underscores.
 - **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, ETA, pause, resume, and stop while you keep using the launcher.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, verifies downloads against Mojang's SHA-1/size data, and writes the version JSON last so a partial install never looks complete.
+- **Real launching.** It builds the classpath and JVM/game arguments, extracts the native libraries for the host OS and CPU, and starts Java. A launch progress bar, a live in-app console with launcher messages and game output, and single-instance protection keep starts predictable.
+- **Separate per-version instances.** Every version keeps its own `mods`, `saves`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`, and `logs`; versions, libraries, and assets are shared.
 - **Housekeeping.** Change the game folder with a native folder picker, open the game or version folder, uninstall versions, and open the logs folder directly from the launcher.
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
 
-## What changed in 1.1.3
+## What changed in 1.1.4
 
-This is the maintenance release after the 1.1.2 bug-audit build.
+FlintLauncher 1.1.4 adds online accounts, skins, separate per-version instances, a cleaner safer mod library, more wallpapers, and reliable version + download management. Styling is preserved; clutter, dead buttons, placeholder copy, news cards, **Buy as Gift**, and CurseForge are removed.
 
-- **Fixed the fatal JVM crash.** Minecraft version metadata can select more than one garbage collector (`-XX:+UseZGC` together with `-XX:+UseG1GC`); modern JVMs treat that as fatal during VM init. FlintLauncher now strips inherited collector selectors before applying its own launch options, so the game starts again.
-- **Readable console.** The in-app console and saved logs now strip Mojang's log4j XML scaffolding and keep the real log messages and throwables which makes it alot cleaner and easier to focus and read
-- **Correct version labels.** Installed versions in the installations list and version picker now show the real version id instead of a shared "Release" label.
-- **Honest memory scale.** The memory slider scale and the installed-memory label now show real values instead of rounded ones.
-- **Steadier shortcuts.** Range inputs no longer swallow global tab/launch shortcuts.
-- **Cleaned up.** Unused demo button styles and icon removed, live content stays real, and the release version is now consistently 1.1.3.
+- **Ely.by.** Sign in with Ely.by username/email + password, optional 2FA; pick up skin + cape + classic/slim model; launch with authlib-injector; refresh skin. Passwords are never saved.
+- **Microsoft.** Device-code Microsoft login with Xbox Live + XSTS + Minecraft services, session refresh, profile skin, PNG upload, classic/slim. Requires an Azure application (client) ID. Offline + Ely.by remain.
+- **Per-version instances.** Every installed version gets its own `instances/<version>/mods`, `saves`, `config`, `resourcepacks`, `shaderpacks`, `screenshots`, and `logs`. Shared `versions`, `libraries`, and `assets`.
+- **Better mods.** Modrinth-only. SHA-1 verification, required dependencies, duplicate removal, update checks + updates, filters, sorting, per-project progress, concurrent installs, conservative safety scan. No CurseForge API key.
+- **Cheat + malware protections.** Shell-free commands, strict path checks, archive checks, known cheat-client blocking (including Weedhack-style names), malware-style markers, concurrent-install counter protection, no shell injection. Not an antivirus; install mods you trust.
+- **Version management.** Incomplete installs listed + repairable, loader repair in place (never delete-first), verified cached files reused, correct loader labels, per-instance + version folders.
+- **Cleaner UI.** News cards removed, Buy as Gift removed, fake/dead buttons removed, random/misleading text removed, page copy/select/drag + browser shortcuts locked, style intact.
+- **Wallpapers.** Ten new original wallpapers; optional slideshow through all wallpapers.
+- **Downloads.** Accurate asset/file + byte counters, no failed-attempt or retry inflation, verified Log4j + loader caches, saturating progress.
+- **Security.** No CurseForge storage; account secrets are never logged; no shell; safe paths; provider-only session refresh.
+
+## What changed in 1.0.6
+
+- **Sixteen official wallpapers.** Added Ari's Ride, Copper Spire, Camp by the Geyser, Happy Ghasts, Jungle Camp, Lava Chicken, Balloon Savanna, 15th Anniversary, Java & Bedrock, and Dungeons. The Play page cross-fades between backgrounds and shows last-played time and total playtime for the selected version.
+- **Faster, resumable downloads.** Interrupted downloads now keep their `.part` file and continue with an HTTP Range request instead of restarting the file from zero. Stop still leaves completed files reusable.
+- **Security fix for Log4Shell (CVE-2021-44228).** Every launch adds `-Dlog4j2.formatMsgNoLookups=true`, `-Dlog4j2.disable.jndi=true`, and `-Djava.rmi.server.useCodebaseOnly=true`. This protects Minecraft 1.7–1.18.1 and is harmless on modern versions.
+- **Smarter console.** Filter by All / Game / Launcher / Errors, follow the tail automatically, jump back to the latest line, toggle wrapping, see the line count, and save the console to `logs/` with one click.
+- **Better installations.** Search installed versions, sort by recently played or name, rescan the folder, and see last-played and total playtime per installation. The version picker also has search and play history.
+- **Quality-of-life.** Collapsible download bar, quick folder shortcuts (worlds, screenshots, resource packs, shader packs, mods, logs), Java path display with copy, real toggle switches, and keyboard shortcuts (Ctrl+Enter, Ctrl+`, Ctrl+, and Ctrl+1–5).
+- **RAM slider tied to the machine.** The maximum is installed memory minus 1 GB (capped at 32 GB), with dynamic presets and the total shown in Settings.
+- **Performance and polish.** Long lists use `content-visibility`, wallpapers load lazily and the selected one is preloaded, page/card/button animations and a toast stack were added (all disabled by Reduce motion), and an error boundary replaces raw stack traces with a recovery screen.
+- **Release engineering.** macOS now builds on `macos-latest`, and a verification job checks every installer type and the `latest.json` platform keys before the draft can be published.
+
+## What changed in 1.0.5
+
+- The in-app console now always shows launcher messages (Java runtime, game folder, process start, exit code) as well as Minecraft stdout/stderr, so a failed launch is never an empty terminal. Log lines are batched to keep the UI responsive.
+- Fixed opening the game folder, version folder, and logs folder. These now use backend commands instead of the frontend opener scope, which was rejecting arbitrary paths.
+- The game directory can be changed with a native **Browse…** picker or a typed path. The folder is created and checked for write access, the choice is persisted, and installed versions, the selected version, profiles, and Java are refreshed immediately.
+- Downloads can be paused, resumed, or stopped from the bottom bar. Stopping removes temporary `.part` files and leaves the version marked as not installed; completed files are reused on retry.
+- Redesigned the download bar around the Minecraft launcher look: grass-block icon, Java Edition label, chunky progress track, and clear Pause/Stop/Play actions.
+- Replaced the custom SVG backgrounds with six official Minecraft wallpapers: Chase the Skies, Island Base, Glowing Cave, Warm Ocean, Mineshaft, and Mangrove Swamp.
+- Restyled the memory slider with a Minecraft-style track, block thumb, live value, and quick 2/4/8/16 GB presets. The default accent is now Minecraft green.
+- Removed the unfinished Mods library so it can be rebuilt properly later instead of shipping a half-working feature. Existing mods in the game's `mods` folder are untouched.
+- General polish: wrapped settings rows, clearer install dialog actions, and reduced console/download re-render churn.
 
 ## Downloads and network use
 
@@ -47,15 +77,13 @@ This is the maintenance release after the 1.1.2 bug-audit build.
 
 Installs can be several hundred megabytes. Files that are already complete are reused, so retrying after a failure does not start over.
 
-## Offline accounts and limits
+## Accounts
 
-Profiles are stored in `flint_accounts.json` inside the game directory (`.minecraft` by default). The launcher never overwrites Mojang's `launcher_profiles.json`. Each profile gets a local UUID and the offline identity used by the game.
+**Offline.** Profiles are stored in `flint_accounts.json` inside the game directory (`.minecraft` by default). The launcher never overwrites Mojang's `launcher_profiles.json`. Each profile gets a local UUID matching vanilla offline identity. Offline accounts launch with the default skin; single-player + offline-mode servers work; online-mode servers + Realms need an online account.
 
-Because there is no Microsoft authentication:
+**Ely.by.** Sign in with Ely.by. Skins/capes + classic/slim come from Ely.by; `authlib-injector` is downloaded on first Ely.by launch into the game directory. Manage + upload skins at [ely.by/skins](https://ely.by/skins). Passwords + 2FA codes are used only for sign-in, never saved. Account/session data is stored locally.
 
-- Single-player works.
-- Servers running in **offline mode** can be joined.
-- Online-mode servers, Realms, Microsoft-account skins, and other online services are unavailable. Use the official launcher for those.
+**Microsoft.** Requires an Azure app registration for personal Microsoft accounts with `XboxLive.signin` + `offline_access`, and Xbox/Minecraft profile. Paste the application (client) ID in Settings → Accounts or set `FLINT_MS_CLIENT_ID`. Sign-in uses Microsoft device-code. A Minecraft: Java Edition purchase on the signed-in Microsoft account is required. Tokens are stored locally and only sent to Microsoft, Xbox, or Minecraft services.
 
 ## Requirements
 
@@ -131,26 +159,27 @@ src/
   App.css                 Design system and layout
   store.ts                Reactive state and Tauri command wrappers
   types.ts                Shared TypeScript types
+  data/news.ts            Local news card content
   components/
     Sidebar.tsx           Brand, account bar, Java Edition entry, tools
-    AccountMenu.tsx       Offline account CRUD + delete confirmation
+    AccountMenu.tsx       Offline + Ely.by + Microsoft accounts + delete confirmation
     JavaTabs.tsx          Java Edition section tabs
     PlayTab.tsx           Hero, version selector, PLAY/INSTALL, news cards
     VersionDropdown.tsx   Version picker with install status
     PlayButton.tsx        PLAY / INSTALL / LAUNCHING button
     InstallDialog.tsx     Confirmation, progress, and failure details
     InstallationsTab.tsx  Installed versions and new-installation picker
-    ModsTab.tsx           Modrinth + CurseForge library
     Modal.tsx             Shared dialog
     UpdateButton.tsx      Signed self-update flow
-    SettingsTab.tsx       Game directory, memory, Java, accounts, updates, mods
-    SkinsTab.tsx          Local profile and skin information
-    PatchNotesTab.tsx     Live patch notes from Mojang
+    SettingsTab.tsx       Game directory, memory, Java, accounts, updates
+    RealmsTab.tsx         Realms information (official launcher only)
+    SkinsTab.tsx          Skin rendering, Ely.by + Microsoft + offline
+    PatchNotesTab.tsx     Local release notes
     WhatsNewTab.tsx       Launcher release notes
   assets/images/          Hero, news art, game icons, Java Edition logo
   assets/fonts/           Noto Sans and Press Start 2P
 scripts/curl-install.js   Minimal npm replacement for sandboxed builds
-.github/workflows/        Cross-platform release workflow, GitHub Pages deploy
+.github/workflows/        Cross-platform release workflow
 ```
 
 ## Tauri commands
@@ -170,10 +199,6 @@ scripts/curl-install.js   Minimal npm replacement for sandboxed builds
 | `save_console_log` | Write the in-app console to a timestamped file in `logs/`. | No |
 | `fetch_versions` | Fetch Mojang's version manifest. | Yes, explicit |
 | `install_version` | Download, verify, and install a version. | Yes, explicit |
-| `repair_version` | Clear a version folder and reinstall it to recover from partial downloads. | Yes, explicit |
-| `fetch_patch_notes` | Fetch Mojang's live Java patch notes feed. | Yes, explicit |
-| `fetch_news` | Fetch Mojang's live Java news feed. | Yes, explicit |
-| `install_mod` / `list_mods_dir` / `delete_mod` / `set_mod_enabled` | Manage mods in the shared mods folder. | Only the chosen Modrinth/CurseForge source |
 | `restart_app` | Restart after applying an update. | No |
 
 `install_version` is the only command that downloads game files. The frontend calls it exclusively from the confirmation dialog.
@@ -210,7 +235,8 @@ The parser tests include Mojang's real `26.3` metadata and a minimal modern mani
 ## Assets and licenses
 
 - Source code: MIT. See [LICENSE](LICENSE).
-- Minecraft art, the Java Edition logo, game icons, Steve skin, and the official wallpapers: property of Mojang Studios/Microsoft. Wallpapers are included for a non-commercial fan project and were sourced from the Minecraft Wiki's copies of official Mojang artwork. Remove or replace them if you redistribute this for other purposes.
+- Minecraft art, the Java Edition logo, game icons, Steve skin, and the official wallpapers already in `src/assets/images`: property of Mojang Studios/Microsoft. Those artworks are included for a non-commercial fan project and were sourced from the Minecraft Wiki's copies of official Mojang artwork. Remove or replace them if you redistribute this for other purposes.
+- The ten added `wallpaper-aurora-peaks.jpg`, `wallpaper-cherry-meadow.jpg`, `wallpaper-amethyst-cavern.jpg`, `wallpaper-coral-reef.jpg`, `wallpaper-autumn-forest.jpg`, `wallpaper-redstone-workshop.jpg`, `wallpaper-sunrise-shore.jpg`, `wallpaper-snowy-village.jpg`, `wallpaper-mushroom-hollow.jpg`, and `wallpaper-desert-ruins.jpg`: original procedural artwork generated for FlintLauncher; no official Mojang artwork was used in those files.
 - Noto Sans and Press Start 2P: SIL Open Font License.
 - The FlintLauncher name and grass-block icon are original artwork for this project.
 - This project is not approved by or associated with Mojang Studios or Microsoft.

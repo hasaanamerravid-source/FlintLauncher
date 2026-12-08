@@ -18,7 +18,10 @@ import {
   reloadProfiles,
   setConsoleOpen,
   setCurrentTab,
+  updateWallpaper,
   wallpaper,
+  wallpaperSlideshow,
+  WALLPAPERS,
 } from "./store";
 import type { Tab } from "./types";
 import Sidebar from "./components/Sidebar";
@@ -42,13 +45,12 @@ const TAB_ORDER: Tab[] = ["play", "installations", "mods", "skins", "patch-notes
 
 function isTyping(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  if (target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
-  if (target.tagName !== "INPUT") return false;
-  // Range/checkbox/radio inputs are controlled with the keyboard and must not
-  // swallow global shortcuts such as Ctrl+1 or Ctrl+Enter.
-  const type = (target as HTMLInputElement).type;
-  return !["range", "checkbox", "radio", "button", "submit", "reset", "color"].includes(type);
+  return (
+    target.isContentEditable ||
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT"
+  );
 }
 
 function App() {
@@ -57,7 +59,102 @@ function App() {
     document.documentElement.classList.toggle("reduce-motion", reduceMotion());
   });
 
+  // Optional wallpaper slideshow: rotate through every available background.
+  createEffect(() => {
+    if (!wallpaperSlideshow()) return;
+    const list = WALLPAPERS;
+    if (list.length === 0) return;
+    const advance = () => {
+      const index = list.findIndex((item) => item.id === wallpaper());
+      const next = list[(index + 1 + list.length) % list.length];
+      if (next) updateWallpaper(next.id);
+    };
+    const timer = globalThis.setInterval(advance, 30_000);
+    onCleanup(() => globalThis.clearInterval(timer));
+  });
+
   onMount(() => {
+    // Lock the page down: no accidental copy/select/drag, no context menu, no
+    // browser chrome shortcuts. Real form fields stay typeable + pasteable.
+    const lockPage = () => {
+      document.documentElement.classList.add("page-locked");
+    };
+    lockPage();
+    const isTypingTarget = (target: EventTarget | null): boolean =>
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT");
+
+    const onCopy = (event: ClipboardEvent) => {
+      if (!isTypingTarget(event.target)) event.preventDefault();
+    };
+    const onCut = (event: ClipboardEvent) => {
+      if (!isTypingTarget(event.target)) event.preventDefault();
+    };
+    const onSelectStart = (event: Event) => {
+      if (!isTypingTarget(event.target)) event.preventDefault();
+    };
+    const onContextMenu = (event: Event) => event.preventDefault();
+    const onDragStart = (event: Event) => event.preventDefault();
+    const onDrop = (event: Event) => event.preventDefault();
+    const lockedKeys = new Set([
+      "a",
+      "c",
+      "x",
+      "s",
+      "p",
+      "f",
+      "u",
+      "r",
+      "o",
+      "n",
+      "w",
+      "t",
+      "j",
+      "l",
+      "i",
+      "v",
+    ]);
+    const onLockKeyDown = (event: KeyboardEvent) => {
+      const modifier = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+      if (event.key === "F12") {
+        event.preventDefault();
+        return;
+      }
+      if (event.key === "F5") {
+        event.preventDefault();
+        return;
+      }
+      if (!modifier) return;
+      if (event.shiftKey && key === "i") {
+        event.preventDefault();
+        return;
+      }
+      if (lockedKeys.has(key) && !isTypingTarget(event.target)) {
+        event.preventDefault();
+      }
+    };
+
+    document.addEventListener("copy", onCopy, true);
+    document.addEventListener("cut", onCut, true);
+    document.addEventListener("selectstart", onSelectStart, true);
+    document.addEventListener("contextmenu", onContextMenu, true);
+    document.addEventListener("dragstart", onDragStart, true);
+    document.addEventListener("drop", onDrop, true);
+    document.addEventListener("keydown", onLockKeyDown, true);
+    onCleanup(() => {
+      document.removeEventListener("copy", onCopy, true);
+      document.removeEventListener("cut", onCut, true);
+      document.removeEventListener("selectstart", onSelectStart, true);
+      document.removeEventListener("contextmenu", onContextMenu, true);
+      document.removeEventListener("dragstart", onDragStart, true);
+      document.removeEventListener("drop", onDrop, true);
+      document.removeEventListener("keydown", onLockKeyDown, true);
+    });
+
     // Local-only startup: load accounts, the game directory, Java detection,
     // and whichever versions are already on disk. No network, no downloads.
     void reloadProfiles();

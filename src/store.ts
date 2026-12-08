@@ -14,7 +14,6 @@ import type {
   Tab,
   ModHit,
   ModEntry,
-  NewsEntry,
 } from "./types";
 import classicWallpaper from "./assets/images/hero-chase-the-skies.jpg";
 import islandWallpaper from "./assets/images/wallpaper-island.jpg";
@@ -32,8 +31,18 @@ import savannaWallpaper from "./assets/images/wallpaper-savanna.jpg";
 import anniversaryWallpaper from "./assets/images/wallpaper-anniversary.jpg";
 import bundleWallpaper from "./assets/images/wallpaper-bundle.jpg";
 import dungeonsWallpaper from "./assets/images/wallpaper-dungeons.jpg";
+import auroraPeaksWallpaper from "./assets/images/wallpaper-aurora-peaks.jpg";
+import cherryMeadowWallpaper from "./assets/images/wallpaper-cherry-meadow.jpg";
+import amethystCavernWallpaper from "./assets/images/wallpaper-amethyst-cavern.jpg";
+import coralReefWallpaper from "./assets/images/wallpaper-coral-reef.jpg";
+import autumnForestWallpaper from "./assets/images/wallpaper-autumn-forest.jpg";
+import redstoneWorkshopWallpaper from "./assets/images/wallpaper-redstone-workshop.jpg";
+import sunriseShoreWallpaper from "./assets/images/wallpaper-sunrise-shore.jpg";
+import snowyVillageWallpaper from "./assets/images/wallpaper-snowy-village.jpg";
+import mushroomHollowWallpaper from "./assets/images/wallpaper-mushroom-hollow.jpg";
+import desertRuinsWallpaper from "./assets/images/wallpaper-desert-ruins.jpg";
 
-export const APP_VERSION = "1.1.3";
+export const APP_VERSION = "1.1.4";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -58,6 +67,7 @@ export interface VersionOption {
   label: string;
   type: string;
   installed: boolean;
+  incomplete?: boolean;
 }
 
 export type ToastKind = "info" | "success" | "error";
@@ -104,14 +114,14 @@ const SETTINGS_KEY = "flintlauncher.settings";
 interface FlintSettings {
   accentColor: string;
   reduceMotion: boolean;
-  showNews: boolean;
   installationIcons: Record<string, string>;
   optimizeJvm: boolean;
   customResolution: boolean;
   resolutionWidth: number;
   resolutionHeight: number;
   wallpaper: string;
-  curseforgeApiKey: string;
+  wallpaperSlideshow: boolean;
+  microsoftClientId: string;
 }
 
 export interface Wallpaper {
@@ -137,37 +147,77 @@ export const WALLPAPERS: Wallpaper[] = [
   { id: "anniversary", name: "15th Anniversary", src: anniversaryWallpaper },
   { id: "bundle", name: "Java & Bedrock", src: bundleWallpaper },
   { id: "dungeons", name: "Dungeons", src: dungeonsWallpaper },
+  { id: "aurora-peaks", name: "Aurora Peaks", src: auroraPeaksWallpaper },
+  { id: "cherry-meadow", name: "Cherry Meadow", src: cherryMeadowWallpaper },
+  { id: "amethyst-cavern", name: "Amethyst Cavern", src: amethystCavernWallpaper },
+  { id: "coral-reef", name: "Coral Reef", src: coralReefWallpaper },
+  { id: "autumn-forest", name: "Autumn Forest", src: autumnForestWallpaper },
+  { id: "redstone-workshop", name: "Redstone Workshop", src: redstoneWorkshopWallpaper },
+  { id: "sunrise-shore", name: "Sunrise Shore", src: sunriseShoreWallpaper },
+  { id: "snowy-village", name: "Snowy Village", src: snowyVillageWallpaper },
+  { id: "mushroom-hollow", name: "Mushroom Hollow", src: mushroomHollowWallpaper },
+  { id: "desert-ruins", name: "Desert Ruins", src: desertRuinsWallpaper }
 ];
 
 function loadSettings(): FlintSettings {
+  const fallback = defaultSettings();
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) return { ...defaultSettings(), ...JSON.parse(raw) };
+    if (!raw) return fallback;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return fallback;
+    const source = parsed as Record<string, unknown>;
+    const merged = { ...fallback };
+    for (const key of Object.keys(fallback) as (keyof FlintSettings)[]) {
+      const value = source[key];
+      if (value === undefined) continue;
+      const current = fallback[key];
+      if (typeof current === "string" && typeof value === "string") {
+        merged[key] = value as never;
+      } else if (typeof current === "boolean" && typeof value === "boolean") {
+        merged[key] = value as never;
+      } else if (typeof current === "number" && typeof value === "number" && Number.isFinite(value)) {
+        merged[key] = value as never;
+      } else if (key === "installationIcons" && value && typeof value === "object" && !Array.isArray(value)) {
+        const icons: Record<string, string> = {};
+        for (const [id, icon] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof icon === "string") icons[id] = icon;
+        }
+        merged.installationIcons = icons;
+      }
+    }
+    // Drop removed providers + unknown keys from legacy localStorage, and do
+    // not leave an old CurseForge API key sitting on disk.
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged));
+    } catch {
+      /* ignore */
+    }
+    return merged;
   } catch {
-    /* ignore */
+    /* malformed localStorage can never break startup */
+    return fallback;
   }
-  return defaultSettings();
 }
 
 function defaultSettings(): FlintSettings {
   return {
     accentColor: "#3c8527",
     reduceMotion: false,
-    showNews: true,
     installationIcons: {},
     optimizeJvm: true,
     customResolution: false,
     resolutionWidth: 1280,
     resolutionHeight: 720,
     wallpaper: "classic",
-    curseforgeApiKey: "",
+    wallpaperSlideshow: false,
+    microsoftClientId: "",
   };
 }
 
 const initialSettings = loadSettings();
 export const [accentColor, setAccentColor] = createSignal(initialSettings.accentColor);
 export const [reduceMotion, setReduceMotion] = createSignal(initialSettings.reduceMotion);
-export const [showNews, setShowNews] = createSignal(initialSettings.showNews);
 export const [installationIcons, setInstallationIcons] = createSignal<Record<string, string>>(
   initialSettings.installationIcons,
 );
@@ -182,22 +232,25 @@ export const [resolutionHeight, setResolutionHeightSignal] = createSignal(
   initialSettings.resolutionHeight,
 );
 export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wallpaper);
-export const [curseforgeApiKey, setCurseforgeApiKeySignal] = createSignal(
-  initialSettings.curseforgeApiKey ?? "",
+export const [wallpaperSlideshow, setWallpaperSlideshowSignal] = createSignal(
+  initialSettings.wallpaperSlideshow ?? false,
+);
+export const [microsoftClientId, setMicrosoftClientIdSignal] = createSignal(
+  initialSettings.microsoftClientId ?? "",
 );
 
 function persistSettings() {
   const payload: FlintSettings = {
     accentColor: accentColor(),
     reduceMotion: reduceMotion(),
-    showNews: showNews(),
     installationIcons: installationIcons(),
     optimizeJvm: optimizeJvm(),
     customResolution: customResolution(),
     resolutionWidth: resolutionWidth(),
     resolutionHeight: resolutionHeight(),
     wallpaper: wallpaper(),
-    curseforgeApiKey: curseforgeApiKey(),
+    wallpaperSlideshow: wallpaperSlideshow(),
+    microsoftClientId: microsoftClientId(),
   };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload));
@@ -213,11 +266,6 @@ export function updateAccentColor(color: string) {
 
 export function updateReduceMotion(value: boolean) {
   setReduceMotion(value);
-  persistSettings();
-}
-
-export function updateShowNews(value: boolean) {
-  setShowNews(value);
   persistSettings();
 }
 
@@ -262,8 +310,13 @@ export function updateWallpaper(id: string) {
   preloadWallpaper(id);
 }
 
-export function updateCurseforgeApiKey(key: string) {
-  setCurseforgeApiKeySignal(key.trim());
+export function updateWallpaperSlideshow(value: boolean) {
+  setWallpaperSlideshowSignal(value);
+  persistSettings();
+}
+
+export function updateMicrosoftClientId(value: string) {
+  setMicrosoftClientIdSignal(value.trim());
   persistSettings();
 }
 
@@ -436,7 +489,8 @@ export function playStatsFor(versionId: string): PlayRecord | undefined {
 }
 
 export function formatPlaytime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 60) return "less than a minute";
+  if (!Number.isFinite(seconds) || seconds <= 0) return "no playtime";
+  if (seconds < 60) return "less than a minute";
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes} min`;
   const hours = Math.floor(minutes / 60);
@@ -735,7 +789,7 @@ export async function startInstall() {
 // ---------------------------------------------------------------------------
 
 export function isInstalledCached(versionId: string): boolean {
-  return installedVersions().some((v) => v.id === versionId);
+  return installedVersions().some((v) => v.id === versionId && !v.incomplete);
 }
 
 export function versionOptions(): VersionOption[] {
@@ -749,11 +803,10 @@ export function versionOptions(): VersionOption[] {
     if (seen.has(v.id)) continue;
     out.push({
       id: v.id,
-      // The type ("Release"/"Snapshot") is not a useful picker label on its
-      // own: several installed versions share it. Show the actual version id.
-      label: v.id,
+      label: versionLabel(v.id),
       type: v.type,
-      installed: true,
+      installed: !v.incomplete,
+      incomplete: Boolean(v.incomplete),
     });
   }
   return out;
@@ -762,6 +815,21 @@ export function versionOptions(): VersionOption[] {
 export function versionLabel(versionId: string): string {
   const known = KNOWN_VERSIONS.find((v) => v.id === versionId);
   if (known) return known.label;
+  // Loader ids: `<base>-<loader>-<loader_version>`. Keep loader + version
+  // visible instead of labelling everything "Release"/"Snapshot".
+  const loaderMatch = versionId.match(/^(.+?)-(fabric|quilt|forge|neoforge)-(.+)$/);
+  if (loaderMatch) {
+    const names: Record<string, string> = {
+      fabric: "Fabric",
+      quilt: "Quilt",
+      forge: "Forge",
+      neoforge: "NeoForge",
+    };
+    const base = loaderMatch[1];
+    const loader = names[loaderMatch[2]] ?? loaderMatch[2];
+    const loaderVersion = loaderMatch[3];
+    return `${base} ${loader} ${loaderVersion}`;
+  }
   const installed = installedVersions().find((v) => v.id === versionId);
   if (installed?.type === "snapshot") return "Snapshot";
   if (installed?.type === "release") return "Release";
@@ -925,13 +993,166 @@ export async function deleteProfile(id: string) {
 }
 
 async function ensureProfile(): Promise<Profile | null> {
-  if (profile()) return profile();
+  const current = profile();
+  if (current) return current;
   if (profiles().length > 0) {
     const fallback = profiles()[0];
     await setActiveProfile(fallback.id);
     return fallback;
   }
-  return addOfflineAccount("Player");
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Accounts: offline + Ely.by + Microsoft
+// ---------------------------------------------------------------------------
+
+export type AccountKind = "Offline" | "Ely.by" | "Microsoft";
+
+export function accountKind(account: Profile | null | undefined): AccountKind {
+  if (!account) return "Offline";
+  if (account.type === "microsoft") return "Microsoft";
+  if (account.type === "ely" || account.type === "mojang") return "Ely.by";
+  return "Offline";
+}
+
+export function accountKindLabel(account: Profile | null | undefined): string {
+  const kind = accountKind(account);
+  if (kind === "Microsoft") return "Microsoft account";
+  if (kind === "Ely.by") return "Ely.by account";
+  return "Offline account";
+}
+
+function snapshotProfiles(ps: Profile[]): Profile[] {
+  setProfiles(ps);
+  const active = ps.find((p) => p.default) || ps[0] || null;
+  setProfile(active);
+  setOfflineMode(Boolean(active));
+  setIsAuthenticated(Boolean(active));
+  return ps;
+}
+
+export async function addElybyAccount(options: {
+  username: string;
+  password: string;
+  totp?: string;
+}): Promise<Profile | null> {
+  try {
+    const created = await invoke<Profile>("elyby_login", {
+      username: options.username.trim(),
+      password: options.password,
+      totp: options.totp?.trim() || null,
+      version: selectedVersion() || DEFAULT_VERSION_ID,
+    });
+    const ps = await reloadProfiles();
+    setProfile(ps.find((p) => p.id === created.id) || created);
+    // The password is never stored; drop it from caller scope by returning.
+    showToast(`Added Ely.by account “${created.name}”.`, "success");
+    return created;
+  } catch (e) {
+    setError(String(e));
+    return null;
+  }
+}
+
+export interface MicrosoftLoginStart {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  message: string;
+  expires_in: number;
+  interval: number;
+  client_id: string;
+}
+
+export async function microsoftLoginStart(clientId?: string): Promise<MicrosoftLoginStart> {
+  return invoke<MicrosoftLoginStart>("microsoft_login_start", {
+    client_id: clientId?.trim() || microsoftClientId() || null,
+  });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, ms));
+}
+
+export async function microsoftLoginComplete(options: {
+  start: MicrosoftLoginStart;
+  onCode?: (start: MicrosoftLoginStart) => void;
+  shouldCancel?: () => boolean;
+}): Promise<Profile | null> {
+  const { start } = options;
+  const intervalMs = Math.max(1, start.interval || 5) * 1000;
+  const deadline = Date.now() + Math.max(60, start.expires_in || 900) * 1000;
+  while (Date.now() < deadline) {
+    if (options.shouldCancel?.()) return null;
+    await sleep(intervalMs);
+    if (options.shouldCancel?.()) return null;
+    let created: Profile | null;
+    try {
+      created = await invoke<Profile | null>("microsoft_login_poll", {
+        device_code: start.device_code,
+        client_id: start.client_id,
+        version: selectedVersion() || DEFAULT_VERSION_ID,
+      });
+    } catch (e) {
+      setError(String(e));
+      return null;
+    }
+    if (created) {
+      const ps = await reloadProfiles();
+      setProfile(ps.find((p) => p.id === created.id) || created);
+      showToast(`Added Microsoft account “${created.name}”.`, "success");
+      return created;
+    }
+  }
+  setError("The Microsoft login code expired. Try again.");
+  return null;
+}
+
+export async function microsoftRefreshSkin(profileId: string): Promise<void> {
+  try {
+    snapshotProfiles(await invoke<Profile[]>("microsoft_refresh_skin", { profile_id: profileId }));
+  } catch (e) {
+    setError(String(e));
+    showToast(`Could not refresh skin: ${e}`, "error");
+  }
+}
+
+export async function microsoftRefreshProfile(profileId: string): Promise<void> {
+  try {
+    snapshotProfiles(await invoke<Profile[]>("microsoft_refresh_profile", { profile_id: profileId }));
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function microsoftUploadSkin(options: {
+  profileId: string;
+  path: string;
+  variant: "classic" | "slim";
+}): Promise<void> {
+  try {
+    snapshotProfiles(
+      await invoke<Profile[]>("microsoft_upload_skin", {
+        profile_id: options.profileId,
+        path: options.path,
+        variant: options.variant,
+      }),
+    );
+    showToast("Skin uploaded.", "success");
+  } catch (e) {
+    setError(String(e));
+    showToast(`Skin upload failed: ${e}`, "error");
+  }
+}
+
+export async function elybyRefreshSkin(profileId: string): Promise<void> {
+  try {
+    snapshotProfiles(await invoke<Profile[]>("elyby_refresh_skin", { profile_id: profileId }));
+  } catch (e) {
+    setError(String(e));
+    showToast(`Could not refresh skin: ${e}`, "error");
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1008,11 +1229,11 @@ export async function launchVersion(versionId: string) {
   const active = await ensureProfile();
   if (!active) {
     appendGameLog(
-      "Could not create an offline profile. Check the game directory permissions.",
+      "Add an offline, Ely.by, or Microsoft account first.",
       "stderr",
       versionId,
     );
-    setError("Could not create an offline profile. Check the game directory permissions.");
+    setError("Add an offline, Ely.by, or Microsoft account first.");
     return;
   }
 
@@ -1168,9 +1389,17 @@ export async function openLogsDir() {
   }
 }
 
-export async function openGameSubdir(subdir: string) {
+export async function openGameSubdir(subdir: string, versionId?: string) {
   try {
-    await invoke("open_game_subdir", { subdir });
+    await invoke("open_game_subdir", { subdir, version_id: versionId ?? null });
+  } catch (e) {
+    setError(String(e));
+  }
+}
+
+export async function openInstanceDir(versionId: string) {
+  try {
+    await invoke("open_instance_dir", { version_id: versionId });
   } catch (e) {
     setError(String(e));
   }
@@ -1279,54 +1508,55 @@ export async function fetchLoaderVersions(loader: string, gameVersion: string) {
 // Mods
 // ---------------------------------------------------------------------------
 
-export async function refreshInstalledMods() {
+export async function refreshInstalledMods(versionId?: string) {
   try {
-    setInstalledMods(await invoke<ModEntry[]>("list_mods_dir"));
+    setInstalledMods(
+      await invoke<ModEntry[]>("list_mods_dir", { version_id: versionId ?? selectedVersion() }),
+    );
   } catch (e) {
     showToast(`Could not read the mods folder: ${e}`, "error");
   }
 }
 
 export async function searchMods(options: {
-  source: string;
   query: string;
   gameVersion: string;
   loader: string;
   offset?: number;
+  sort?: "relevance" | "downloads" | "follows" | "newest" | "updated";
 }): Promise<ModHit[]> {
   try {
     return await invoke<ModHit[]>("search_mods", {
-      source: options.source,
       query: options.query,
       game_version: options.gameVersion,
       loader: options.loader,
-      api_key: curseforgeApiKey() || null,
       offset: options.offset ?? 0,
+      sort: options.sort ?? "relevance",
     });
   } catch (e) {
-    setError(String(e));
-    return [];
+    // Surface a real error; an empty list would read as "no mods matched".
+    throw e instanceof Error ? e : new Error(String(e));
   }
 }
 
 export async function installMod(options: {
-  source: string;
   projectId: string;
   versionId?: string | null;
   gameVersion: string;
   loader: string;
+  /** Instance (installed version id) whose `mods/` folder receives the mod. */
+  instanceVersion: string;
 }): Promise<string[]> {
   setModsBusy(true);
   try {
     const files = await invoke<string[]>("install_mod", {
-      source: options.source,
       project_id: options.projectId,
       version_id: options.versionId ?? null,
       game_version: options.gameVersion,
       loader: options.loader,
-      api_key: curseforgeApiKey() || null,
+      instance_version: options.instanceVersion,
     });
-    await refreshInstalledMods();
+    await refreshInstalledMods(options.instanceVersion);
     showToast(
       files.length === 1 ? `Installed ${files[0]}` : `Installed ${files.length} mod files`,
       "success",
@@ -1334,31 +1564,97 @@ export async function installMod(options: {
     return files;
   } catch (e) {
     showToast(`Mod install failed: ${e}`, "error");
-    return [];
+    throw e instanceof Error ? e : new Error(String(e));
   } finally {
     setModsBusy(false);
   }
 }
 
-export async function toggleMod(entry: ModEntry) {
+export async function toggleMod(entry: ModEntry, versionId?: string) {
   try {
     await invoke<string>("set_mod_enabled", {
+      version_id: versionId ?? selectedVersion(),
       file_name: entry.file_name,
       enabled: !entry.enabled,
     });
-    await refreshInstalledMods();
+    await refreshInstalledMods(versionId ?? selectedVersion());
   } catch (e) {
     showToast(String(e), "error");
   }
 }
 
-export async function removeMod(entry: ModEntry) {
+export async function removeMod(entry: ModEntry, versionId?: string) {
   try {
-    await invoke("delete_mod", { file_name: entry.file_name });
-    await refreshInstalledMods();
+    await invoke("delete_mod", {
+      version_id: versionId ?? selectedVersion(),
+      file_name: entry.file_name,
+    });
+    await refreshInstalledMods(versionId ?? selectedVersion());
     showToast(`Removed ${entry.name}`, "success");
   } catch (e) {
     showToast(String(e), "error");
+  }
+}
+
+export async function checkModUpdates(options: {
+  versionId: string;
+  gameVersion: string;
+  loader: string;
+}): Promise<ModEntry[]> {
+  try {
+    const entries = await invoke<ModEntry[]>("check_mod_updates", {
+      version_id: options.versionId,
+      game_version: options.gameVersion,
+      loader: options.loader,
+    });
+    setInstalledMods(entries);
+    return entries;
+  } catch (e) {
+    showToast(`Update check failed: ${e}`, "error");
+    return [];
+  }
+}
+
+export async function updateMod(options: {
+  versionId: string;
+  projectId: string;
+  gameVersion: string;
+  loader: string;
+}): Promise<void> {
+  setModsBusy(true);
+  try {
+    await invoke<string[]>("update_mod", {
+      version_id: options.versionId,
+      project_id: options.projectId,
+      game_version: options.gameVersion,
+      loader: options.loader,
+    });
+    await refreshInstalledMods(options.versionId);
+    showToast("Mod updated.", "success");
+  } catch (e) {
+    showToast(`Mod update failed: ${e}`, "error");
+    throw e instanceof Error ? e : new Error(String(e));
+  } finally {
+    setModsBusy(false);
+  }
+}
+
+export interface ModSafetyReport {
+  ok: boolean;
+  blocked: string[];
+  warnings: string[];
+  scanned_entries: number;
+  summary: string;
+}
+
+export async function scanMods(versionId?: string): Promise<[string, ModSafetyReport][]> {
+  try {
+    return await invoke<[string, ModSafetyReport][]>("scan_mods", {
+      version_id: versionId ?? selectedVersion(),
+    });
+  } catch (e) {
+    showToast(`Safety scan failed: ${e}`, "error");
+    return [];
   }
 }
 
@@ -1383,11 +1679,4 @@ export async function fetchVersionManifest() {
   }
 }
 
-export async function fetchNews(): Promise<NewsEntry[]> {
-  try {
-    return await invoke<NewsEntry[]>("fetch_news");
-  } catch {
-    // No network and no cached copy yet: show no news rather than inventing it.
-    return [];
-  }
-}
+

@@ -113,7 +113,11 @@ function VersionDropdown() {
                   </span>
                   <Show
                     when={option.installed}
-                    fallback={<span class="version-option-status">Not installed</span>}
+                    fallback={
+                      <span class="version-option-status">
+                        {option.incomplete ? "Incomplete" : "Not installed"}
+                      </span>
+                    }
                   >
                     <span class="version-option-status version-option-status--ready">
                       <Check size={13} /> Installed

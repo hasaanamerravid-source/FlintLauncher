@@ -7,14 +7,15 @@ import {
   WALLPAPERS,
   accentColor,
   checkJava,
+  accountKindLabel,
   consoleOpen,
-  curseforgeApiKey,
   customResolution,
   gameDir,
   javaInstalled,
   javaStatus,
   memoryMb,
   memoryMaxMb,
+  microsoftClientId,
   openExternal,
   openGameDir,
   openGameSubdir,
@@ -30,18 +31,18 @@ import {
   setError,
   setGameDirectory,
   setMemoryMb,
-  showNews,
   showToast,
   systemMemoryMb,
   updateAccentColor,
   updateCustomResolution,
-  updateCurseforgeApiKey,
+  updateMicrosoftClientId,
   updateOptimizeJvm,
   updateReduceMotion,
   updateResolution,
-  updateShowNews,
   updateWallpaper,
+  updateWallpaperSlideshow,
   wallpaper,
+  wallpaperSlideshow,
 } from "../store";
 import UpdateButton from "./UpdateButton";
 import ToggleSwitch from "./ToggleSwitch";
@@ -61,7 +62,6 @@ function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
   const [widthInput, setWidthInput] = createSignal(String(resolutionWidth()));
   const [heightInput, setHeightInput] = createSignal(String(resolutionHeight()));
-  const [apiKeyInput, setApiKeyInput] = createSignal(curseforgeApiKey());
 
   createEffect(() => {
     setDirInput(gameDir());
@@ -72,22 +72,18 @@ function SettingsTab() {
     setHeightInput(String(resolutionHeight()));
   });
 
-  createEffect(() => {
-    setApiKeyInput(curseforgeApiKey());
-  });
-
-  const formatMemory = (value: number) => {
+  const memoryLabel = () => {
+    const value = memoryMb();
     const gb = value / 1024;
     return Number.isInteger(gb) ? `${gb} GB` : `${gb.toFixed(1)} GB`;
   };
-
-  const memoryLabel = () => formatMemory(memoryMb());
 
   const maxMemory = () => memoryMaxMb();
   const systemLabel = () => {
     const total = systemMemoryMb();
     if (total <= 0) return "";
-    return `${formatMemory(total)} installed`;
+    const gb = Math.round(total / 1024);
+    return `${gb} GB installed`;
   };
 
   const memoryPercent = () =>
@@ -209,9 +205,9 @@ function SettingsTab() {
             />
           </div>
           <div class="ram-scale" aria-hidden="true">
-            <span>{formatMemory(1024)}</span>
-            <span>{formatMemory(Math.round((1024 + maxMemory()) / 2 / 512) * 512)}</span>
-            <span>{formatMemory(maxMemory())}</span>
+            <span>1 GB</span>
+            <span>{Math.round(maxMemory() / 2048)} GB</span>
+            <span>{Math.round(maxMemory() / 1024)} GB</span>
           </div>
           <div class="ram-presets">
             <For each={memoryPresets()}>
@@ -411,10 +407,14 @@ function SettingsTab() {
         </div>
         <div class="settings-inline settings-inline--between">
           <div class="status-copy">
-            <strong>Show news cards</strong>
-            <span>Toggle the news strip on the Play page.</span>
+            <strong>Wallpaper slideshow</strong>
+            <span>Rotate through every available background.</span>
           </div>
-          <ToggleSwitch checked={showNews()} onChange={updateShowNews} label="Show news cards" />
+          <ToggleSwitch
+            checked={wallpaperSlideshow()}
+            onChange={updateWallpaperSlideshow}
+            label="Wallpaper slideshow"
+          />
         </div>
 
         <div class="settings-field">
@@ -455,7 +455,7 @@ function SettingsTab() {
               <button
                 type="button"
                 class="folder-tile"
-                onClick={() => void openGameSubdir(folder.id)}
+                onClick={() => void openGameSubdir(folder.id, selectedVersion())}
               >
                 <Folder size={17} />
                 <span>{folder.label}</span>
@@ -468,45 +468,19 @@ function SettingsTab() {
       <section class="settings-section">
         <div class="settings-section-head">
           <h2>Mods</h2>
-          <p>Modrinth works without an account. CurseForge search needs a free API key.</p>
-        </div>
-        <div class="settings-inline">
-          <input
-            class="text-input"
-            type="password"
-            placeholder="CurseForge API key (optional)"
-            value={apiKeyInput()}
-            onInput={(event) => setApiKeyInput(event.currentTarget.value)}
-          />
-          <button
-            type="button"
-            class="btn btn--small"
-            onClick={() => {
-              updateCurseforgeApiKey(apiKeyInput());
-              showToast(apiKeyInput().trim() ? "CurseForge key saved." : "CurseForge key cleared.", "success");
-            }}
-          >
-            Save key
-          </button>
-          <button
-            type="button"
-            class="btn btn--small btn--ghost"
-            onClick={() => openExternal("https://console.curseforge.com/")}
-          >
-            Get a key
-            <ExternalLink size={13} />
-          </button>
+          <p>Modrinth only. Every installed version has its own isolated mods folder.</p>
         </div>
         <p class="field-hint">
-          The key is stored locally in this launcher's settings. Mods are installed into the game's
-          shared <code>mods</code> folder.
+          Installing a mod targets <code>instances/&lt;version&gt;/mods</code>. Required dependencies
+          are added; known cheat clients, unsafe archive entries, and malware-style markers are
+          blocked. Safety scanning is not an antivirus — install mods you trust.
         </p>
       </section>
 
       <section class="settings-section">
         <div class="settings-section-head">
           <h2>Accounts</h2>
-          <p>This launcher uses local offline profiles only.</p>
+          <p>Offline profiles, Ely.by skins + accounts, and Microsoft sign-in.</p>
         </div>
         <div class="settings-inline settings-inline--between">
           <div class="status-line">
@@ -515,7 +489,7 @@ function SettingsTab() {
               fallback={
                 <span class="status-copy">
                   <strong>No account selected</strong>
-                  <span>Create an offline account to play.</span>
+                  <span>Create an offline account or sign in.</span>
                 </span>
               }
             >
@@ -524,7 +498,7 @@ function SettingsTab() {
                   <img class="settings-avatar" src={active().avatar || steve} alt="" />
                   <span class="status-copy">
                     <strong>{active().name}</strong>
-                    <span>Offline profile · no sign-in required</span>
+                    <span>{accountKindLabel(active())}</span>
                   </span>
                 </>
               )}
@@ -538,6 +512,33 @@ function SettingsTab() {
             <User size={15} />
             Manage accounts
           </button>
+        </div>
+        <div class="settings-field settings-field--nested">
+          <label class="field-label" for="microsoft-client-id">
+            MICROSOFT CLIENT ID
+          </label>
+          <div class="settings-inline">
+            <input
+              id="microsoft-client-id"
+              class="text-input"
+              value={microsoftClientId()}
+              placeholder="Azure application (client) ID"
+              spellcheck={false}
+              onInput={(event) => updateMicrosoftClientId(event.currentTarget.value)}
+            />
+            <button
+              type="button"
+              class="btn btn--small btn--ghost"
+              onClick={() => openExternal("https://portal.azure.com/")}
+            >
+              Azure portal
+              <ExternalLink size={13} />
+            </button>
+          </div>
+          <p class="field-hint">
+            Register an app for personal Microsoft accounts with XboxLive.signin + offline_access,
+            then paste the application (client) ID. Can also be set with FLINT_MS_CLIENT_ID.
+          </p>
         </div>
       </section>
 
@@ -582,7 +583,7 @@ function SettingsTab() {
         <div class="about-row">
           <div class="about-copy">
             <strong>FlintLauncher</strong>
-            <span>Version {APP_VERSION} · Minecraft: Java Edition · offline profiles</span>
+            <span>Version {APP_VERSION} · Minecraft: Java Edition · Ely.by + Microsoft</span>
           </div>
           <UpdateButton />
         </div>
