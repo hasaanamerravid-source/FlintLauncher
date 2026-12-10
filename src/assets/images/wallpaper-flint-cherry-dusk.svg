@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Cherry blossom hills at dusk">
+  <defs>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b1b3d"/>
+      <stop offset="0.35" stop-color="#7d3b63"/>
+      <stop offset="0.62" stop-color="#e07a72"/>
+      <stop offset="0.82" stop-color="#f6b98a"/>
+      <stop offset="1" stop-color="#ffe0b0"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fff3cf"/>
+      <stop offset="0.55" stop-color="#ffd58e"/>
+      <stop offset="1" stop-color="#ff9d72" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hillBack" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a2c4d"/>
+      <stop offset="1" stop-color="#3a1b36"/>
+    </linearGradient>
+    <linearGradient id="hillMid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3d1f3d"/>
+      <stop offset="1" stop-color="#24112a"/>
+    </linearGradient>
+    <linearGradient id="hillFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241026"/>
+      <stop offset="1" stop-color="#120814"/>
+    </linearGradient>
+    <radialGradient id="blossom" cx="0.5" cy="0.45" r="0.6">
+      <stop offset="0" stop-color="#ffc6dd"/>
+      <stop offset="0.7" stop-color="#f78fbe"/>
+      <stop offset="1" stop-color="#c95b96"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#dusk)"/>
+  <circle cx="1290" cy="620" r="260" fill="url(#sun)" opacity="0.9"/>
+  <circle cx="1290" cy="620" r="96" fill="#fff0c8" opacity="0.85"/>
+  <g fill="#ffe9f3" opacity="0.85">
+    <circle cx="300" cy="160" r="2"/><circle cx="520" cy="240" r="1.4"/>
+    <circle cx="760" cy="130" r="1.6"/><circle cx="980" cy="210" r="1.2"/>
+    <circle cx="1640" cy="170" r="1.8"/><circle cx="1800" cy="260" r="1.3"/>
+  </g>
+  <path d="M0 720 C 260 620 520 700 780 650 C 1040 600 1300 690 1560 640 C 1720 610 1840 640 1920 620 L 1920 1080 L 0 1080 Z" fill="url(#hillBack)"/>
+  <path d="M0 810 C 300 730 560 800 860 760 C 1160 720 1420 800 1700 760 C 1800 746 1880 760 1920 754 L 1920 1080 L 0 1080 Z" fill="url(#hillMid)"/>
+  <path d="M0 930 C 340 860 620 920 940 890 C 1260 860 1560 930 1920 890 L 1920 1080 L 0 1080 Z" fill="url(#hillFront)"/>
+  <g>
+    <path d="M210 960 C 190 880 200 810 250 760" stroke="#2a1428" stroke-width="18" fill="none" stroke-linecap="round"/>
+    <path d="M250 760 L 250 700" stroke="#2a1428" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="240" cy="700" r="150" fill="url(#blossom)" opacity="0.95"/>
+    <circle cx="150" cy="760" r="110" fill="url(#blossom)" opacity="0.9"/>
+    <circle cx="330" cy="770" r="120" fill="url(#blossom)" opacity="0.9"/>
+    <circle cx="260" cy="640" r="95" fill="url(#blossom)" opacity="0.85"/>
+  </g>
+  <g opacity="0.9">
+    <path d="M1700 980 C 1690 910 1700 840 1740 800" stroke="#2a1428" stroke-width="16" fill="none" stroke-linecap="round"/>
+    <circle cx="1740" cy="800" r="120" fill="url(#blossom)" opacity="0.85"/>
+    <circle cx="1660" cy="850" r="86" fill="url(#blossom)" opacity="0.8"/>
+  </g>
+  <g fill="#ffd3e6" opacity="0.9">
+    <circle cx="360" cy="820" r="6"/><circle cx="470" cy="890" r="5"/>
+    <circle cx="640" cy="840" r="5"/><circle cx="1180" cy="900" r="6"/>
+    <circle cx="1420" cy="840" r="5"/><circle cx="1600" cy="920" r="4"/>
+    <circle cx="880" cy="960" r="5"/><circle cx="260" cy="920" r="4"/>
+  </g>
+</svg>

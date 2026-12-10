@@ -14,6 +14,9 @@ import type {
   Tab,
   ModHit,
   ModEntry,
+  ModInstallReport,
+  ModProjectDetail,
+  ModVersionSummary,
 } from "./types";
 import classicWallpaper from "./assets/images/hero-chase-the-skies.jpg";
 import islandWallpaper from "./assets/images/wallpaper-island.jpg";
@@ -41,8 +44,14 @@ import grandHallWallpaper from "./assets/images/wallpaper-grand-hall.jpg";
 import coldSulfurCubesWallpaper from "./assets/images/wallpaper-cold-sulfur-cubes.jpg";
 import deepFreezeNameRevealWallpaper from "./assets/images/wallpaper-deep-freeze-name-reveal.jpg";
 import deepFreezePromoWallpaper from "./assets/images/wallpaper-deep-freeze-promo.jpg";
+import flintAuroraWallpaper from "./assets/images/wallpaper-flint-aurora.svg";
+import flintCherryDuskWallpaper from "./assets/images/wallpaper-flint-cherry-dusk.svg";
+import flintNetherEmberWallpaper from "./assets/images/wallpaper-flint-nether-ember.svg";
+import flintEndVoidWallpaper from "./assets/images/wallpaper-flint-end-void.svg";
+import flintCopperValleyWallpaper from "./assets/images/wallpaper-flint-copper-valley.svg";
+import flintMidnightForestWallpaper from "./assets/images/wallpaper-flint-midnight-forest.svg";
 
-export const APP_VERSION = "1.1.6";
+export const APP_VERSION = "1.1.8";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -143,6 +152,9 @@ interface FlintSettings {
   resolutionHeight: number;
   wallpaper: string;
   wallpaperSlideshow: boolean;
+  wallpaperDim: number;
+  wallpaperBlur: number;
+  compactMode: boolean;
   microsoftClientId: string;
 }
 
@@ -178,7 +190,13 @@ export const WALLPAPERS: Wallpaper[] = [
   { id: "grand-hall", name: "Grand Hall", src: grandHallWallpaper },
   { id: "cold-sulfur-cubes", name: "Cold Sulfur Cubes", src: coldSulfurCubesWallpaper },
   { id: "deep-freeze-name-reveal", name: "Deep Freeze Name Reveal", src: deepFreezeNameRevealWallpaper },
-  { id: "deep-freeze-promo", name: "Deep Freeze Promo", src: deepFreezePromoWallpaper }
+  { id: "deep-freeze-promo", name: "Deep Freeze Promo", src: deepFreezePromoWallpaper },
+  { id: "flint-aurora", name: "Flint Aurora", src: flintAuroraWallpaper },
+  { id: "flint-cherry-dusk", name: "Cherry Dusk", src: flintCherryDuskWallpaper },
+  { id: "flint-nether-ember", name: "Nether Ember", src: flintNetherEmberWallpaper },
+  { id: "flint-end-void", name: "End Void", src: flintEndVoidWallpaper },
+  { id: "flint-copper-valley", name: "Copper Valley", src: flintCopperValleyWallpaper },
+  { id: "flint-midnight-forest", name: "Midnight Forest", src: flintMidnightForestWallpaper }
 ];
 
 function loadSettings(): FlintSettings {
@@ -238,6 +256,9 @@ function defaultSettings(): FlintSettings {
     resolutionHeight: 720,
     wallpaper: "classic",
     wallpaperSlideshow: false,
+    wallpaperDim: 0,
+    wallpaperBlur: 0,
+    compactMode: false,
     microsoftClientId: "",
   };
 }
@@ -262,6 +283,9 @@ export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wall
 export const [wallpaperSlideshow, setWallpaperSlideshowSignal] = createSignal(
   initialSettings.wallpaperSlideshow ?? false,
 );
+export const [wallpaperDim, setWallpaperDimSignal] = createSignal(initialSettings.wallpaperDim ?? 0);
+export const [wallpaperBlur, setWallpaperBlurSignal] = createSignal(initialSettings.wallpaperBlur ?? 0);
+export const [compactMode, setCompactModeSignal] = createSignal(initialSettings.compactMode ?? false);
 export const [microsoftClientId, setMicrosoftClientIdSignal] = createSignal(
   initialSettings.microsoftClientId ?? "",
 );
@@ -277,6 +301,9 @@ function persistSettings() {
     resolutionHeight: resolutionHeight(),
     wallpaper: wallpaper(),
     wallpaperSlideshow: wallpaperSlideshow(),
+    wallpaperDim: wallpaperDim(),
+    wallpaperBlur: wallpaperBlur(),
+    compactMode: compactMode(),
     microsoftClientId: microsoftClientId(),
   };
   try {
@@ -342,6 +369,23 @@ export function updateWallpaperSlideshow(value: boolean) {
   persistSettings();
 }
 
+export function updateWallpaperDim(value: number) {
+  if (!Number.isFinite(value)) return;
+  setWallpaperDimSignal(Math.max(0, Math.min(80, Math.round(value))));
+  persistSettings();
+}
+
+export function updateWallpaperBlur(value: number) {
+  if (!Number.isFinite(value)) return;
+  setWallpaperBlurSignal(Math.max(0, Math.min(14, Math.round(value))));
+  persistSettings();
+}
+
+export function updateCompactMode(value: boolean) {
+  setCompactModeSignal(value);
+  persistSettings();
+}
+
 export function updateMicrosoftClientId(value: string) {
   setMicrosoftClientIdSignal(value.trim());
   persistSettings();
@@ -349,6 +393,16 @@ export function updateMicrosoftClientId(value: string) {
 
 export function wallpaperSrc(): string {
   return (WALLPAPERS.find((item) => item.id === wallpaper()) ?? WALLPAPERS[0]).src;
+}
+
+/** Pick a wallpaper other than the current one. Used by the Play page and the
+ * Settings “Surprise me” action. */
+export function shuffleWallpaper() {
+  const pool = WALLPAPERS.filter((item) => item.id !== wallpaper());
+  const list = pool.length > 0 ? pool : WALLPAPERS;
+  const pick = list[Math.floor(Math.random() * list.length)];
+  if (pick) updateWallpaper(pick.id);
+  return pick?.id ?? wallpaper();
 }
 
 export interface JavaStatus {
@@ -560,6 +614,8 @@ export const [installRunning, setInstallRunning] = createSignal(false);
 export const [installDone, setInstallDone] = createSignal(false);
 export const [installError, setInstallError] = createSignal<InstallFailure | null>(null);
 export const [installProgress, setInstallProgress] = createSignal<InstallProgress>(emptyProgress());
+/** Progress for the mod install/update currently running, if any. */
+export const [modProgress, setModProgress] = createSignal<InstallProgress | null>(null);
 export const [installSpeed, setInstallSpeed] = createSignal(0);
 export const [installEta, setInstallEta] = createSignal<number | null>(null);
 export const [installBarDismissed, setInstallBarDismissed] = createSignal(false);
@@ -1240,6 +1296,9 @@ export async function playSelected() {
 // (launching())` check while the first launch is still awaiting, and would
 // start two launches.
 let launchInFlight = false;
+// Bumped for every launch attempt so a stale watchdog from an earlier attempt
+// can never reset a newer one.
+let launchAttempt = 0;
 
 export async function launchVersion(versionId: string) {
   if (launchInFlight) return;
@@ -1317,6 +1376,37 @@ async function launchVersionInner(versionId: string) {
     });
     if (result.success) {
       started = true;
+      // The `game-started` event normally flips the button to RUNNING. If the
+      // event was missed (for example a very fast click during startup, before
+      // listeners finished registering), the button used to stay stuck on
+      // LAUNCHING forever. Reconcile from the backend right away.
+      try {
+        const status = await invoke<GameStatus | null>("game_status");
+        if (status) {
+          setGameRunning(status);
+          setLaunching(false);
+        }
+      } catch {
+        /* the event or watchdog will reconcile it */
+      }
+      // Last-resort watchdog: never leave PLAY disabled in an unknown state.
+      const attempt = ++launchAttempt;
+      globalThis.setTimeout(async () => {
+        if (attempt !== launchAttempt || !launching()) return;
+        try {
+          const status = await invoke<GameStatus | null>("game_status");
+          if (status) {
+            setGameRunning(status);
+            setLaunching(false);
+            return;
+          }
+        } catch {
+          /* fall through to the reset */
+        }
+        setLaunching(false);
+        setLaunchProgress({ stage: "", message: "", percent: 0 });
+        setError("Minecraft did not report that it started. Check the console for details.");
+      }, 25_000);
       showToast(result.message || "Minecraft is starting…", "success");
       // The bar is picked up by game-started; keep the console available.
       setConsoleOpen(true);
@@ -1336,6 +1426,37 @@ async function launchVersionInner(versionId: string) {
   } finally {
     if (!started) setLaunching(false);
   }
+}
+
+/// Ask the running game to close. game-exited does the actual state reset, so
+/// the button never flips back to PLAY before the process is really gone.
+export async function stopGame() {
+  if (!gameRunning()) return;
+  try {
+    const stopped = await invoke<boolean>("stop_game");
+    if (stopped) {
+      showToast("Stopping Minecraft…", "info");
+      return;
+    }
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+  // Either there was no process to kill, or the kill failed because the game
+  // had already gone. Trust the backend over a button that may be showing a
+  // stale RUNNING state because the exit event was lost.
+  try {
+    const status = await invoke<GameStatus | null>("game_status");
+    if (!status) {
+      launchAttempt += 1;
+      setGameRunning(null);
+      setLaunching(false);
+      setLaunchProgress({ stage: "", message: "", percent: 0 });
+      return;
+    }
+  } catch {
+    /* keep the current state and let the reaper event settle it */
+  }
+  setError("Minecraft is still running. Try closing it again.");
 }
 
 export async function refreshGameStatus() {
@@ -1363,6 +1484,7 @@ export async function initGameEvents(): Promise<() => void> {
   );
   unlisteners.push(
     await listen<GameStatus>("game-started", (event) => {
+      launchAttempt += 1;
       setGameRunning(event.payload);
       setLaunching(false);
       recordGameStarted(event.payload.version_id);
@@ -1375,6 +1497,7 @@ export async function initGameEvents(): Promise<() => void> {
   unlisteners.push(
     await listen<{ version_id: string; code: number | null }>("game-exited", (event) => {
       const { version_id, code } = event.payload;
+      launchAttempt += 1;
       setGameRunning(null);
       setLaunching(false);
       setLaunchProgress({ stage: "", message: "", percent: 0 });
@@ -1515,15 +1638,32 @@ export async function checkForUpdates(): Promise<{
   }
 }
 
-export async function installUpdate(): Promise<void> {
+export async function installUpdate(
+  onProgress?: (percent: number, phase: "download" | "install") => void,
+): Promise<void> {
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
     if (!update) return;
-    await update.downloadAndInstall();
+    let total = 0;
+    let received = 0;
+    await update.downloadAndInstall((event) => {
+      if (event.event === "Started") {
+        total = event.data.contentLength ?? 0;
+        onProgress?.(0, "download");
+      } else if (event.event === "Progress") {
+        received += event.data.chunkLength;
+        if (total > 0) {
+          onProgress?.(Math.min(99, Math.round((received / total) * 100)), "download");
+        }
+      } else {
+        onProgress?.(100, "install");
+      }
+    });
     await invoke("restart_app");
   } catch (e) {
     setError("Update failed: " + String(e));
+    throw e instanceof Error ? e : new Error(String(e));
   }
 }
 
@@ -1569,6 +1709,7 @@ export async function searchMods(options: {
   loader: string;
   offset?: number;
   sort?: "relevance" | "downloads" | "follows" | "newest" | "updated";
+  category?: string;
 }): Promise<ModHit[]> {
   try {
     return await invoke<ModHit[]>("search_mods", {
@@ -1577,10 +1718,45 @@ export async function searchMods(options: {
       loader: options.loader,
       offset: options.offset ?? 0,
       sort: options.sort ?? "relevance",
+      category: options.category || null,
     });
   } catch (e) {
     // Surface a real error; an empty list would read as "no mods matched".
     throw e instanceof Error ? e : new Error(String(e));
+  }
+}
+
+export async function fetchModProject(projectId: string): Promise<ModProjectDetail> {
+  return invoke<ModProjectDetail>("modrinth_project", { project_id: projectId });
+}
+
+export async function fetchModProjectVersions(options: {
+  projectId: string;
+  gameVersion?: string;
+  loader?: string;
+}): Promise<ModVersionSummary[]> {
+  return invoke<ModVersionSummary[]>("modrinth_project_versions", {
+    project_id: options.projectId,
+    game_version: options.gameVersion || null,
+    loader: options.loader || null,
+  });
+}
+
+/** Mirror backend mod-download progress into a single visible signal. */
+async function watchModProgress<T>(job: () => Promise<T>): Promise<T> {
+  let unlisten: UnlistenFn | undefined;
+  try {
+    unlisten = await listen<InstallProgress>("install-progress", (event) => {
+      if (event.payload.stage === "mods") setModProgress(event.payload);
+    });
+  } catch {
+    // Browser preview: there is no Tauri event bridge.
+  }
+  try {
+    return await job();
+  } finally {
+    unlisten?.();
+    setModProgress(null);
   }
 }
 
@@ -1591,22 +1767,34 @@ export async function installMod(options: {
   loader: string;
   /** Instance (installed version id) whose `mods/` folder receives the mod. */
   instanceVersion: string;
-}): Promise<string[]> {
+}): Promise<ModInstallReport> {
   setModsBusy(true);
   try {
-    const files = await invoke<string[]>("install_mod", {
-      project_id: options.projectId,
-      version_id: options.versionId ?? null,
-      game_version: options.gameVersion,
-      loader: options.loader,
-      instance_version: options.instanceVersion,
-    });
-    await refreshInstalledMods(options.instanceVersion);
-    showToast(
-      files.length === 1 ? `Installed ${files[0]}` : `Installed ${files.length} mod files`,
-      "success",
+    const report = await watchModProgress(() =>
+      invoke<ModInstallReport>("install_mod", {
+        project_id: options.projectId,
+        version_id: options.versionId ?? null,
+        game_version: options.gameVersion,
+        loader: options.loader,
+        instance_version: options.instanceVersion,
+      }),
     );
-    return files;
+    await refreshInstalledMods(options.instanceVersion);
+    const dependencyCount = report.dependencies.length;
+    if (report.files.length === 1) {
+      showToast(
+        dependencyCount > 0
+          ? `Installed ${report.files[0]} + ${dependencyCount} dependenc${dependencyCount === 1 ? "y" : "ies"}`
+          : `Installed ${report.files[0]}`,
+        "success",
+      );
+    } else {
+      showToast(
+        `Installed ${report.files.length} mod file${report.files.length === 1 ? "" : "s"}`,
+        "success",
+      );
+    }
+    return report;
   } catch (e) {
     showToast(`Mod install failed: ${e}`, "error");
     throw e instanceof Error ? e : new Error(String(e));
@@ -1665,17 +1853,20 @@ export async function updateMod(options: {
   projectId: string;
   gameVersion: string;
   loader: string;
-}): Promise<void> {
+}): Promise<ModInstallReport> {
   setModsBusy(true);
   try {
-    await invoke<string[]>("update_mod", {
-      version_id: options.versionId,
-      project_id: options.projectId,
-      game_version: options.gameVersion,
-      loader: options.loader,
-    });
+    const report = await watchModProgress(() =>
+      invoke<ModInstallReport>("update_mod", {
+        version_id: options.versionId,
+        project_id: options.projectId,
+        game_version: options.gameVersion,
+        loader: options.loader,
+      }),
+    );
     await refreshInstalledMods(options.versionId);
     showToast("Mod updated.", "success");
+    return report;
   } catch (e) {
     showToast(`Mod update failed: ${e}`, "error");
     throw e instanceof Error ? e : new Error(String(e));

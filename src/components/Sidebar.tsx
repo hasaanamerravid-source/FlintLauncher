@@ -8,8 +8,8 @@ import {
   setCurrentTab,
 } from "../store";
 import AccountMenu from "./AccountMenu";
+import { SkinHead } from "./SkinPreview";
 import { ChevronDown, NewsIcon, Sliders, User } from "./Icons";
-import steve from "../assets/images/steve.png";
 import grassIcon from "../assets/images/icon-grass.png";
 import logo from "../assets/logo.png";
 
@@ -40,14 +40,7 @@ function Sidebar() {
             </span>
           }
         >
-          {(active) => (
-            <img
-              class="account-avatar"
-              src={active().avatar || steve}
-              alt=""
-              style={active().avatar ? undefined : { "image-rendering": "pixelated" }}
-            />
-          )}
+          {(active) => <SkinHead src={active().avatar} size={32} class="account-avatar" />}
         </Show>
         <span class="account-copy">
           <span class="account-name">{profile()?.name ?? "Add account"}</span>

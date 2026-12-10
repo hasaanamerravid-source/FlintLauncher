@@ -2150,12 +2150,8 @@ async fn launch_game(
             args.push(flag.to_string());
         }
     }
-    emit_game_log(
-        &app,
-        &request.version_id,
-        "launcher",
-        "Log4Shell protection enabled: Log4j JNDI lookups are disabled.",
-    );
+    // Keep the security flags above, but do not print a Log4j notice on every
+    // launch: the console is for the player's game, not launcher internals.
 
     // Strip inherited collector selectors and deprecated flags from the
     // version metadata before anything else adds JVM options. Modern JVMs treat
@@ -2679,6 +2675,40 @@ async fn game_status(state: tauri::State<'_, Arc<AppState>>) -> Result<Option<Ga
         version_id: handle.version_id.clone(),
         pid: handle.pid,
     }))
+}
+
+/// Ask the running game to close. The reaper thread still owns the child and
+/// emits `game-exited`, so the UI clears the RUNNING state through the normal
+/// path. There is deliberately no shell here.
+#[tauri::command(rename_all = "snake_case")]
+async fn stop_game(state: tauri::State<'_, Arc<AppState>>) -> Result<bool, String> {
+    let pid = {
+        let slot = state
+            .game
+            .lock()
+            .map_err(|_| "The launcher is busy. Try again.".to_string())?;
+        match slot.as_ref() {
+            Some(handle) => handle.pid,
+            None => return Ok(false),
+        }
+    };
+    #[cfg(target_os = "windows")]
+    let status = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(not(target_os = "windows"))]
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => Ok(true),
+        Ok(_) => Err("Minecraft had already closed.".to_string()),
+        Err(error) => Err(format!("Could not stop Minecraft: {}", error)),
+    }
 }
 
 /// Creates (if needed) and opens the logs folder. Opening from Rust bypasses
@@ -4379,9 +4409,21 @@ pub struct ModFile {
     pub sha1: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct ModDependency {
+    /// Modrinth project id. May be empty when the API only returned a
+    /// version id; it is resolved before the dependency is installed.
+    pub project_id: String,
+    /// Exact version the author asked for, when provided.
+    pub version_id: Option<String>,
+    /// `required`, `optional`, `incompatible`, or `embedded`.
+    pub dependency_type: String,
+}
+
 #[derive(Debug, Serialize, Clone)]
 pub struct ModVersion {
     pub id: String,
+    pub project_id: String,
     pub name: String,
     pub version_number: String,
     /// `release`, `beta`, or `alpha`.
@@ -4389,8 +4431,60 @@ pub struct ModVersion {
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub file: ModFile,
-    /// Required dependency project ids.
-    pub required: Vec<String>,
+    /// Required dependency projects.
+    pub required: Vec<ModDependency>,
+    pub date_published: String,
+    pub downloads: u64,
+}
+
+#[derive(Debug, Serialize, Clone, Default)]
+pub struct ModInstallReport {
+    /// Files installed for the selected project (newest first).
+    pub files: Vec<String>,
+    /// Files installed for required dependencies.
+    pub dependencies: Vec<String>,
+    /// Required dependencies that were already present and were reused.
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModVersionSummary {
+    pub id: String,
+    pub name: String,
+    pub version_number: String,
+    pub version_type: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub downloads: u64,
+    pub date_published: String,
+    pub file_name: String,
+    pub file_size: u64,
+    pub required: Vec<ModDependency>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct ModProjectDetail {
+    pub id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub followers: u64,
+    pub author: String,
+    pub categories: Vec<String>,
+    pub loaders: Vec<String>,
+    pub game_versions: Vec<String>,
+    pub project_type: String,
+    pub client_side: String,
+    pub server_side: String,
+    pub source_url: String,
+    pub license: String,
+    /// Gallery image URLs (first one is usually the banner).
+    pub gallery: Vec<String>,
+    /// Direct Modrinth page for the project.
+    pub page_url: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Default)]
@@ -4418,6 +4512,10 @@ pub struct ModEntry {
     pub update_available: bool,
     #[serde(default)]
     pub description: Option<String>,
+    /// True when this file was pulled in automatically as a required
+    /// dependency of another mod.
+    #[serde(default)]
+    pub installed_as_dependency: bool,
 }
 
 fn mods_dir(game_dir: &Path, version_id: &str) -> PathBuf {
@@ -4439,6 +4537,7 @@ async fn search_mods(
     loader: String,
     offset: Option<u32>,
     sort: Option<String>,
+    category: Option<String>,
 ) -> Result<Vec<ModHit>, String> {
     let offset = offset.unwrap_or(0);
     let sort = sort.unwrap_or_else(|| "relevance".to_string());
@@ -4453,6 +4552,16 @@ async fn search_mods(
     }
     if !loader.is_empty() && loader != "vanilla" {
         facets.push(vec![format!("categories:{}", loader)]);
+    }
+    if let Some(category) = category.as_deref().map(str::trim).filter(|c| !c.is_empty()) {
+        let category = if category == "optimization" {
+            // Modrinth renamed the optimization category to "performance";
+            // accept both so older filter chips still work.
+            "performance"
+        } else {
+            category
+        };
+        facets.push(vec![format!("categories:{}", category)]);
     }
     let facets_json = serde_json::to_string(&facets).map_err(|e| e.to_string())?;
     let mut url =
@@ -4583,9 +4692,58 @@ fn mod_version_from_json(version: &Value) -> Option<ModVersion> {
                 .find(|file| file.get("primary").and_then(|p| p.as_bool()) == Some(true))
                 .or_else(|| files.first())
         })?;
+    let mut required: Vec<ModDependency> = Vec::new();
+    for dependency in version
+        .get("dependencies")
+        .and_then(|dependencies| dependencies.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let dependency_type = dependency
+            .get("dependency_type")
+            .and_then(|value| value.as_str())
+            .unwrap_or("required");
+        // Only required dependencies are pulled in automatically. Optional,
+        // embedded, and incompatible entries are surfaced in the UI instead.
+        if dependency_type != "required" {
+            continue;
+        }
+        let project_id = dependency
+            .get("project_id")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let version_id = dependency
+            .get("version_id")
+            .and_then(|value| value.as_str())
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        // A dependency must name at least one of project/version; Modrinth
+        // occasionally returns entries that only carry a version id.
+        if project_id.is_empty() && version_id.is_none() {
+            continue;
+        }
+        if !project_id.is_empty()
+            && required
+                .iter()
+                .any(|existing| existing.project_id == project_id)
+        {
+            continue;
+        }
+        required.push(ModDependency {
+            project_id,
+            version_id,
+            dependency_type: dependency_type.to_string(),
+        });
+    }
     Some(ModVersion {
         id: version
             .get("id")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        project_id: version
+            .get("project_id")
             .and_then(|value| value.as_str())
             .unwrap_or_default()
             .to_string(),
@@ -4641,25 +4799,41 @@ fn mod_version_from_json(version: &Value) -> Option<ModVersion> {
                 .and_then(|value| value.as_str())
                 .map(|value| value.to_string()),
         },
-        required: version
-            .get("dependencies")
-            .and_then(|dependencies| dependencies.as_array())
-            .into_iter()
-            .flatten()
-            .filter(|dependency| {
-                dependency
-                    .get("dependency_type")
-                    .and_then(|value| value.as_str())
-                    == Some("required")
-            })
-            .filter_map(|dependency| {
-                dependency
-                    .get("project_id")
-                    .and_then(|value| value.as_str())
-                    .map(|value| value.to_string())
-            })
-            .collect(),
+        required,
+        date_published: version
+            .get("date_published")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        downloads: version
+            .get("downloads")
+            .and_then(|value| value.as_u64())
+            .unwrap_or(0),
     })
+}
+
+/// Fetch one Modrinth version by id.
+async fn modrinth_version_by_id(
+    client: &reqwest::Client,
+    version_id: &str,
+) -> Result<Option<ModVersion>, String> {
+    let url = format!("https://api.modrinth.com/v2/version/{}", version_id);
+    let text = client
+        .get(url)
+        .header(
+            "User-Agent",
+            format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Modrinth: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Modrinth returned an error: {}", e))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(mod_version_from_json(&value))
 }
 
 /// Latest matching version for a project (used for required dependencies).
@@ -4807,6 +4981,9 @@ async fn list_mods_dir(
                 icon_url: meta.and_then(|meta| meta.icon_url.clone()),
                 update_available: false,
                 description: meta.and_then(|meta| meta.description.clone()),
+                installed_as_dependency: meta
+                    .map(|meta| meta.installed_as_dependency)
+                    .unwrap_or(false),
             });
         }
     }
@@ -4924,6 +5101,173 @@ async fn record_installed_mod(dir: &Path, base_name: &str, meta: ModMeta) {
     write_registry(dir, &registry);
 }
 
+#[derive(Debug, Clone, Default)]
+struct ModProjectBrief {
+    title: Option<String>,
+    description: Option<String>,
+    icon_url: Option<String>,
+}
+
+/// Small project metadata lookup used to label installed mods (title, icon,
+/// description) without pulling the full description body.
+async fn modrinth_project_brief(client: &reqwest::Client, project_id: &str) -> ModProjectBrief {
+    if project_id.is_empty() {
+        return ModProjectBrief::default();
+    }
+    let url = format!("https://api.modrinth.com/v2/project/{}", project_id);
+    let Ok(response) = client
+        .get(url)
+        .header(
+            "User-Agent",
+            format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .await
+    else {
+        return ModProjectBrief::default();
+    };
+    let Ok(text) = response.text().await else {
+        return ModProjectBrief::default();
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return ModProjectBrief::default();
+    };
+    let str_at = |key: &str| {
+        value
+            .get(key)
+            .and_then(|inner| inner.as_str())
+            .filter(|inner| !inner.is_empty())
+            .map(|inner| inner.to_string())
+    };
+    ModProjectBrief {
+        title: str_at("title"),
+        description: str_at("description"),
+        icon_url: str_at("icon_url"),
+    }
+}
+
+/// Download one mod version into a hidden staging file, verify it, run the
+/// safety scan, then move it into place. The previous file for the project is
+/// only removed after the new file passed every check, so a failed update can
+/// never leave the player without a working mod.
+#[allow(clippy::too_many_arguments)]
+async fn install_mod_file(
+    http: &reqwest::Client,
+    app: &tauri::AppHandle,
+    dir: &Path,
+    project: &str,
+    version: &ModVersion,
+    game_version: &str,
+    loader: &str,
+    as_dependency: bool,
+    label: &str,
+) -> Result<String, String> {
+    let filename = mod_file_name(&version.file.filename);
+    if version.file.url.is_empty() {
+        return Err(format!("{} has no downloadable file.", filename));
+    }
+    let brief = modrinth_project_brief(http, project).await;
+    let project_title = brief.title.clone().unwrap_or_else(|| version.name.clone());
+
+    let disabled_twin = dir.join(format!("{}.disabled", filename));
+    let enabled_twin = dir.join(&filename);
+    let had_disabled = disabled_twin.exists() && !enabled_twin.exists();
+
+    // Hidden staging name: list_mods_dir ignores files that are not `.jar`
+    // or `.jar.disabled`, so a half-finished download never shows up as a mod.
+    let staging = dir.join(format!(
+        ".flint-{}-{}",
+        version.id.chars().take(24).collect::<String>(),
+        filename
+    ));
+
+    download_file(
+        http,
+        &version.file.url,
+        &staging,
+        Some(version.file.size).filter(|size| *size > 0),
+        version.file.sha1.as_deref(),
+        Some(&DlProgress {
+            app: app.clone(),
+            stage: "mods".to_string(),
+            label: label.to_string(),
+            base: 0,
+            total: version.file.size.max(1),
+            shared: None,
+        }),
+        None,
+    )
+    .await
+    .map_err(|error| format!("Could not download {}: {}", filename, error))?;
+
+    // Verify + scan before touching the existing install.
+    if let Some(expected) = version.file.sha1.as_deref() {
+        if let Some(actual) = sha1_file_hex(&staging) {
+            if !actual.eq_ignore_ascii_case(expected) {
+                let _ = fs::remove_file(&staging);
+                return Err(format!("Downloaded {} failed its SHA-1 check.", filename));
+            }
+        }
+    }
+    let safety = security::scan_mod_jar(&staging);
+    if !safety.ok {
+        let _ = fs::remove_file(&staging);
+        return Err(format!(
+            "Safety scan blocked {}: {}. Nothing was installed.",
+            filename,
+            safety.blocked.join("; ")
+        ));
+    }
+
+    // The new file is valid: now replace the old one.
+    remove_existing_project_files(dir, project);
+    if enabled_twin.exists() {
+        let _ = fs::remove_file(&enabled_twin);
+    }
+    if disabled_twin.exists() {
+        let _ = fs::remove_file(&disabled_twin);
+    }
+
+    let final_name = if had_disabled {
+        let disabled_name = format!("{}.disabled", filename);
+        let target = dir.join(&disabled_name);
+        finish_download(&staging, &target)?;
+        disabled_name
+    } else {
+        finish_download(&staging, &enabled_twin)?;
+        filename.clone()
+    };
+
+    record_installed_mod(
+        dir,
+        &filename,
+        ModMeta {
+            file_name: final_name.clone(),
+            base_name: filename.clone(),
+            project_id: Some(project.to_string()),
+            version_id: Some(version.id.clone()),
+            version_number: Some(version.version_number.clone()),
+            source: "modrinth".to_string(),
+            title: Some(project_title),
+            icon_url: brief.icon_url,
+            description: brief.description,
+            game_version: Some(game_version.to_string()),
+            loader: Some(loader.to_string()),
+            required: version
+                .required
+                .iter()
+                .map(|dependency| dependency.project_id.clone())
+                .filter(|project_id| !project_id.is_empty())
+                .collect(),
+            installed_as_dependency: as_dependency,
+            sha1: version.file.sha1.clone(),
+        },
+    )
+    .await;
+
+    Ok(final_name)
+}
+
 #[tauri::command(rename_all = "snake_case")]
 async fn install_mod(
     state: tauri::State<'_, Arc<AppState>>,
@@ -4933,153 +5277,144 @@ async fn install_mod(
     game_version: String,
     loader: String,
     instance_version: String,
-) -> Result<Vec<String>, String> {
+) -> Result<ModInstallReport, String> {
     let instance_version = instance_version.trim().to_string();
     if !valid_version_id(&instance_version) {
         return Err("Invalid instance (version) id.".to_string());
     }
+    let game_version = game_version.trim().to_string();
+    let loader = loader.trim().to_lowercase();
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
     let dir = mods_dir(&game_dir, &instance_version);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut installed_files: Vec<String> = Vec::new();
+    let mut report = ModInstallReport::default();
     let mut progress_index = 0u64;
 
-    // Modrinth. Follow required dependencies (Fabric API, etc.).
+    // Modrinth. Follow required dependencies (Fabric API, etc.) breadth-first
+    // and skip dependencies that are already installed for this instance.
     let mut queue: std::collections::VecDeque<(String, Option<String>, bool)> =
         std::collections::VecDeque::new();
-    queue.push_back((project_id, version_id, false));
+    queue.push_back((project_id.trim().to_string(), version_id, false));
     let mut visited: HashSet<String> = HashSet::new();
-    while let Some((project, requested_version, as_dependency)) = queue.pop_front() {
-        if !visited.insert(project.clone()) {
-            continue;
-        }
-        if visited.len() > 32 {
-            return Err(
-                "Too many required dependencies; nothing further was installed.".to_string(),
-            );
-        }
-        let version = if let Some(id) = requested_version {
-            let url = format!("https://api.modrinth.com/v2/version/{}", id);
-            let text = http
-                .get(url)
-                .header(
-                    "User-Agent",
-                    format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
-                )
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .error_for_status()
-                .map_err(|e| e.to_string())?
-                .text()
-                .await
-                .map_err(|e| e.to_string())?;
-            let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-            mod_version_from_json(&value)
-        } else {
-            latest_modrinth_version(&http, &project, &game_version, &loader).await?
+    while let Some((mut project, requested_version, as_dependency)) = queue.pop_front() {
+        // Resolve the exact version first. When a dependency entry only names a
+        // version id, the version payload gives us its project id.
+        let mut version = match &requested_version {
+            Some(id) => modrinth_version_by_id(&http, id).await?,
+            None => None,
         };
+        if version.is_none() {
+            if project.is_empty() {
+                if as_dependency {
+                    // Nothing else we can do with a bare, unknown dependency.
+                    continue;
+                }
+                return Err("This project could not be resolved on Modrinth.".to_string());
+            }
+            version = latest_modrinth_version(&http, &project, &game_version, &loader).await?;
+        }
         let Some(version) = version else {
             if !as_dependency {
                 return Err("No compatible version of this mod was found for this Minecraft version + loader.".to_string());
             }
             return Err(format!(
-                "A required dependency has no compatible version for this Minecraft version + loader (project {}).",
-                project
+                "Required dependency {}{} has no compatible version for Minecraft {} with {}. Nothing was installed.",
+                if project.is_empty() { "?" } else { &project },
+                requested_version
+                    .as_deref()
+                    .map(|id| format!(" ({})", id))
+                    .unwrap_or_default(),
+                if game_version.is_empty() {
+                    "?"
+                } else {
+                    &game_version
+                },
+                if loader.is_empty() {
+                    "vanilla"
+                } else {
+                    &loader
+                },
             ));
         };
+
+        // The version payload's own project id is authoritative; it also
+        // resolves dependencies that only named a version id.
+        if !version.project_id.is_empty() {
+            project = version.project_id.clone();
+        }
+        if project.is_empty() {
+            if as_dependency {
+                continue;
+            }
+            return Err("Modrinth did not return a project id for that version.".to_string());
+        }
+        if !visited.insert(project.clone()) {
+            continue;
+        }
+        if visited.len() > 48 {
+            return Err(
+                "Too many required dependencies; nothing further was installed.".to_string(),
+            );
+        }
+
+        // A required dependency that is already present is reused instead of
+        // downloaded again. The selected project is always (re)installed.
+        if as_dependency {
+            let registry = read_registry(&dir);
+            let existing = registry
+                .mods
+                .iter()
+                .find(|meta| {
+                    meta.project_id.as_deref() == Some(project.as_str())
+                        && !meta.file_name.is_empty()
+                        && dir.join(&meta.file_name).exists()
+                })
+                .cloned();
+            if let Some(meta) = existing {
+                let title = meta.title.clone().unwrap_or_else(|| project.clone());
+                // A dependency that the player disabled would silently break
+                // the mod that needs it, so re-enable it. Only the file is
+                // renamed; the jar itself is untouched.
+                if meta.file_name.ends_with(".disabled") && !meta.base_name.is_empty() {
+                    let source = dir.join(&meta.file_name);
+                    let target = dir.join(&meta.base_name);
+                    if fs::rename(&source, &target).is_ok() {
+                        let mut enabled = meta.clone();
+                        enabled.file_name = meta.base_name.clone();
+                        record_installed_mod(&dir, &meta.base_name, enabled).await;
+                    }
+                }
+                report.skipped.push(title);
+                for dependency in version.required.clone() {
+                    if !dependency.project_id.is_empty() {
+                        queue.push_back((dependency.project_id, dependency.version_id, true));
+                    } else if let Some(id) = dependency.version_id {
+                        queue.push_back((String::new(), Some(id), true));
+                    }
+                }
+                continue;
+            }
+        }
 
         let filename = mod_file_name(&version.file.filename);
-        let project_title = version.name.clone();
-        let sha1 = version.file.sha1.clone();
-        let version_number = version.version_number.clone();
-        let version_id_str = version.id.clone();
-        let required = version.required.clone();
-
-        let disabled_twin = dir.join(format!("{}.disabled", filename));
-        let enabled_twin = dir.join(&filename);
-        let had_disabled = disabled_twin.exists() && !enabled_twin.exists();
-
-        remove_existing_project_files(&dir, &project);
-        if enabled_twin.exists() {
-            let _ = fs::remove_file(&enabled_twin);
-        }
-        if disabled_twin.exists() {
-            let _ = fs::remove_file(&disabled_twin);
-        }
-
-        let destination = dir.join(&filename);
-        download_file(
+        let label = format!(
+            "Installing {}{}",
+            if as_dependency { "dependency " } else { "" },
+            filename
+        );
+        let final_name = install_mod_file(
             &http,
-            &version.file.url,
-            &destination,
-            Some(version.file.size).filter(|size| *size > 0),
-            version.file.sha1.as_deref(),
-            Some(&DlProgress {
-                app: app.clone(),
-                stage: "mods".to_string(),
-                label: format!("Installing {}", filename),
-                base: 0,
-                total: version.file.size.max(1),
-                shared: None,
-            }),
-            None,
+            &app,
+            &dir,
+            &project,
+            &version,
+            &game_version,
+            &loader,
+            as_dependency,
+            &label,
         )
         .await?;
-
-        // Verify + scan. Nothing suspicious is left enabled.
-        if let Some(expected) = sha1.as_deref() {
-            if let Some(actual) = sha1_file_hex(&destination) {
-                if !actual.eq_ignore_ascii_case(expected) {
-                    let _ = fs::remove_file(&destination);
-                    return Err(format!("Downloaded {} failed its SHA-1 check.", filename));
-                }
-            }
-        }
-        let safety = security::scan_mod_jar(&destination);
-        if !safety.ok {
-            let _ = fs::remove_file(&destination);
-            return Err(format!(
-                "Safety scan blocked {}: {}. Nothing was installed.",
-                filename,
-                safety.blocked.join("; ")
-            ));
-        }
-
-        let final_name = if had_disabled && !enabled_twin.exists() {
-            let disabled_name = format!("{}.disabled", filename);
-            let target = dir.join(&disabled_name);
-            if fs::rename(&destination, &target).is_ok() {
-                disabled_name
-            } else {
-                filename.clone()
-            }
-        } else {
-            filename.clone()
-        };
-
-        record_installed_mod(
-            &dir,
-            &filename,
-            ModMeta {
-                file_name: final_name.clone(),
-                base_name: filename.clone(),
-                project_id: Some(project.clone()),
-                version_id: Some(version_id_str),
-                version_number: Some(version_number),
-                source: "modrinth".to_string(),
-                title: Some(project_title.clone()),
-                icon_url: None,
-                description: None,
-                game_version: Some(game_version.clone()),
-                loader: Some(loader.clone()),
-                required,
-                installed_as_dependency: as_dependency,
-                sha1,
-            },
-        )
-        .await;
 
         progress_index += 1;
         emit_install(
@@ -5087,17 +5422,196 @@ async fn install_mod(
             "mods",
             format!("Installed {}", final_name),
             progress_index,
-            progress_index, // real count, never always-100
+            progress_index,
         );
-        installed_files.push(final_name.clone());
+        if as_dependency {
+            report.dependencies.push(final_name);
+        } else {
+            report.files.push(final_name);
+        }
 
         for dependency in version.required.clone() {
-            if !visited.contains(&dependency) {
-                queue.push_back((dependency, None, true));
+            if !dependency.project_id.is_empty() {
+                queue.push_back((dependency.project_id, dependency.version_id, true));
+            } else if let Some(id) = dependency.version_id {
+                queue.push_back((String::new(), Some(id), true));
             }
         }
     }
-    Ok(installed_files)
+    Ok(report)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn modrinth_project(
+    state: tauri::State<'_, Arc<AppState>>,
+    project_id: String,
+) -> Result<ModProjectDetail, String> {
+    let project_id = project_id.trim();
+    if project_id.is_empty()
+        || !project_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("Invalid Modrinth project id.".to_string());
+    }
+    let client = &state.http;
+    let url = format!("https://api.modrinth.com/v2/project/{}", project_id);
+    let text = client
+        .get(url)
+        .header(
+            "User-Agent",
+            format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .send()
+        .await
+        .map_err(|e| format!("Could not reach Modrinth: {}", e))?
+        .error_for_status()
+        .map_err(|e| format!("Modrinth returned an error: {}", e))?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let strings = |key: &str| {
+        value
+            .get(key)
+            .and_then(|inner| inner.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|inner| inner.as_str())
+            .map(|inner| inner.to_string())
+            .collect::<Vec<String>>()
+    };
+    let str_at = |key: &str| {
+        value
+            .get(key)
+            .and_then(|inner| inner.as_str())
+            .unwrap_or_default()
+            .to_string()
+    };
+    // Team -> owner username is a second request; keep it best-effort so a
+    // rate-limited or offline team endpoint never breaks the detail view.
+    let mut author = String::new();
+    if let Some(team_id) = value.get("team").and_then(|team| team.as_str()) {
+        if !team_id.is_empty() {
+            let team_url = format!("https://api.modrinth.com/v2/team/{}/members", team_id);
+            if let Ok(response) = client
+                .get(team_url)
+                .header(
+                    "User-Agent",
+                    format!("FlintLauncher/{}", env!("CARGO_PKG_VERSION")),
+                )
+                .send()
+                .await
+            {
+                if let Ok(team_text) = response.text().await {
+                    if let Ok(members) = serde_json::from_str::<Value>(&team_text) {
+                        author = members
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .find(|member| {
+                                member
+                                    .get("role")
+                                    .and_then(|role| role.as_str())
+                                    .is_some_and(|role| role.eq_ignore_ascii_case("owner"))
+                            })
+                            .or_else(|| members.as_array().and_then(|list| list.first()))
+                            .and_then(|member| member.get("user"))
+                            .and_then(|user| user.get("username"))
+                            .and_then(|name| name.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                    }
+                }
+            }
+        }
+    }
+    let license = value
+        .get("license")
+        .and_then(|license| license.get("id"))
+        .and_then(|id| id.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let slug = str_at("slug");
+    Ok(ModProjectDetail {
+        id: str_at("id"),
+        slug: slug.clone(),
+        title: str_at("title"),
+        description: str_at("description"),
+        body: str_at("body"),
+        icon_url: value
+            .get("icon_url")
+            .and_then(|icon| icon.as_str())
+            .filter(|icon| !icon.is_empty())
+            .map(|icon| icon.to_string()),
+        downloads: value
+            .get("downloads")
+            .and_then(|downloads| downloads.as_u64())
+            .unwrap_or(0),
+        followers: value
+            .get("followers")
+            .and_then(|followers| followers.as_u64())
+            .unwrap_or(0),
+        author,
+        categories: strings("categories"),
+        loaders: strings("loaders"),
+        game_versions: strings("game_versions"),
+        project_type: str_at("project_type"),
+        client_side: str_at("client_side"),
+        server_side: str_at("server_side"),
+        source_url: str_at("source_url"),
+        license,
+        gallery: value
+            .get("gallery")
+            .and_then(|gallery| gallery.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|image| image.get("url").and_then(|url| url.as_str()))
+            .filter(|url| !url.is_empty())
+            .map(|url| url.to_string())
+            .collect(),
+        page_url: if slug.is_empty() {
+            format!("https://modrinth.com/mod/{}", project_id)
+        } else {
+            format!("https://modrinth.com/mod/{}", slug)
+        },
+    })
+}
+
+#[tauri::command(rename_all = "snake_case")]
+async fn modrinth_project_versions(
+    state: tauri::State<'_, Arc<AppState>>,
+    project_id: String,
+    game_version: Option<String>,
+    loader: Option<String>,
+) -> Result<Vec<ModVersionSummary>, String> {
+    let project_id = project_id.trim();
+    if project_id.is_empty() {
+        return Err("Invalid Modrinth project id.".to_string());
+    }
+    let game_version = game_version.unwrap_or_default();
+    let loader = loader.unwrap_or_default();
+    let versions = modrinth_versions_for(&state.http, project_id, &game_version, &loader).await?;
+    let mut out = Vec::new();
+    for version in versions.into_iter().take(60) {
+        let Some(parsed) = mod_version_from_json(&version) else {
+            continue;
+        };
+        out.push(ModVersionSummary {
+            id: parsed.id,
+            name: parsed.name,
+            version_number: parsed.version_number,
+            version_type: parsed.version_type,
+            game_versions: parsed.game_versions,
+            loaders: parsed.loaders,
+            downloads: parsed.downloads,
+            date_published: parsed.date_published,
+            file_name: parsed.file.filename,
+            file_size: parsed.file.size,
+            required: parsed.required,
+        });
+    }
+    Ok(out)
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -5157,7 +5671,7 @@ async fn update_mod(
     project_id: String,
     game_version: String,
     loader: String,
-) -> Result<Vec<String>, String> {
+) -> Result<ModInstallReport, String> {
     install_mod(
         state,
         app,
@@ -5565,6 +6079,7 @@ pub fn run() {
             elyby_skin,
             launch_game,
             game_status,
+            stop_game,
             check_java_installed,
             install_version,
             repair_version,
@@ -5582,6 +6097,8 @@ pub fn run() {
             system_memory,
             search_mods,
             install_mod,
+            modrinth_project,
+            modrinth_project_versions,
             list_mods_dir,
             delete_mod,
             set_mod_enabled,
@@ -5599,9 +6116,11 @@ mod tests {
     use super::{
         Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
         is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
-        library_identity, maven_path, native_category, native_classifier_allowed_for,
-        neoforge_prefix, offline_uuid_for, safe_relative_path, valid_version_id,
+        library_identity, maven_path, mod_version_from_json, native_category,
+        native_classifier_allowed_for, neoforge_prefix, offline_uuid_for, safe_relative_path,
+        valid_version_id,
     };
+    use serde_json::json;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -6065,6 +6584,78 @@ mod tests {
         assert!(!super::is_inherited_gc_arg(
             "-XX:+UnlockExperimentalVMOptions"
         ));
+    }
+
+    #[test]
+    fn mod_version_keeps_version_only_dependencies() {
+        // Modrinth sometimes returns a required dependency that only carries a
+        // version id. Dropping those was why some mods installed without the
+        // library they need.
+        let parsed = mod_version_from_json(&json!({
+            "id": "version-1",
+            "project_id": "project-1",
+            "name": "Example Mod 1.0",
+            "version_number": "1.0",
+            "version_type": "release",
+            "game_versions": ["1.21.1"],
+            "loaders": ["fabric"],
+            "date_published": "2026-01-01T00:00:00Z",
+            "downloads": 42,
+            "files": [{
+                "url": "https://example.invalid/example.jar",
+                "filename": "example-1.0.jar",
+                "size": 1234,
+                "primary": true,
+                "hashes": { "sha1": "abc" }
+            }],
+            "dependencies": [
+                { "version_id": "dep-version", "project_id": null, "dependency_type": "required" },
+                { "version_id": null, "project_id": "dep-project", "dependency_type": "required" },
+                { "version_id": null, "project_id": "optional-project", "dependency_type": "optional" },
+                { "version_id": "dup", "project_id": "dep-project", "dependency_type": "required" },
+                { "version_id": null, "project_id": null, "dependency_type": "required" }
+            ]
+        }))
+        .expect("version payload should parse");
+
+        assert_eq!(parsed.id, "version-1");
+        assert_eq!(parsed.project_id, "project-1");
+        assert_eq!(parsed.file.filename, "example-1.0.jar");
+        assert_eq!(
+            parsed.required.len(),
+            2,
+            "optional + empty deps are dropped"
+        );
+        assert_eq!(
+            parsed.required[0].version_id.as_deref(),
+            Some("dep-version")
+        );
+        assert!(parsed.required[0].project_id.is_empty());
+        assert_eq!(parsed.required[1].project_id, "dep-project");
+        // The duplicate project entry must not be queued twice.
+        assert_eq!(
+            parsed
+                .required
+                .iter()
+                .filter(|dependency| dependency.project_id == "dep-project")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn mod_version_prefers_the_primary_file() {
+        let parsed = mod_version_from_json(&json!({
+            "id": "v",
+            "files": [
+                { "url": "https://example.invalid/sources.jar", "filename": "sources.jar", "primary": false },
+                { "url": "https://example.invalid/mod.jar", "filename": "mod.jar", "primary": true }
+            ]
+        }))
+        .expect("version payload should parse");
+        assert_eq!(parsed.file.filename, "mod.jar");
+        assert_eq!(parsed.version_type, "release");
+        assert_eq!(parsed.name, "Mod");
     }
 
     #[test]

@@ -11,6 +11,7 @@ import {
   selectedInstalled,
   selectedVersion,
   setConsoleOpen,
+  stopGame,
   wallpaperSrc,
 } from "../store";
 import javaEditionLogo from "../assets/images/java-edition.svg";
@@ -39,6 +40,7 @@ function PlayTab() {
               checking={checkingInstall()}
               progress={launchProgress().percent}
               onClick={playSelected}
+              onStop={stopGame}
             />
           </div>
 

@@ -14,7 +14,7 @@ import {
 } from "../store";
 import { Check, ExternalLink, Refresh, User } from "./Icons";
 import SkinPreview from "./SkinPreview";
-import steve from "../assets/images/steve.png";
+import steve from "../assets/images/steve-skin.png";
 
 function SkinsTab() {
   const [variant, setVariant] = createSignal<"classic" | "slim">("classic");
@@ -99,7 +99,7 @@ function SkinsTab() {
           <div class="skin-preview-meta">
             <h2>{profile()?.name ?? "No account selected"}</h2>
             <p>
-              {kind()} · {profileVariant()}
+              {profile() ? `${kind()} · ${profileVariant()}` : "No account · using Steve"}
             </p>
           </div>
         </div>
@@ -114,7 +114,7 @@ function SkinsTab() {
               </div>
               <div>
                 <dt>Account type</dt>
-                <dd>{kind()}</dd>
+                <dd>{profile() ? kind() : "None"}</dd>
               </div>
               <div>
                 <dt>Player UUID</dt>
@@ -142,7 +142,7 @@ function SkinsTab() {
             )}
           </Show>
 
-          <Show when={kind() === "Offline"}>
+          <Show when={profile() && kind() === "Offline"}>
             <div class="info-card">
               <h3>Offline account</h3>
               <p>

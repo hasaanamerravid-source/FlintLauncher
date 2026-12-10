@@ -16,9 +16,9 @@ import {
   updateMicrosoftClientId,
 } from "../store";
 import type { Profile } from "../types";
-import { Check, Close, Plus, Trash } from "./Icons";
+import { ArrowRight, Check, Close, Plus, Trash, User } from "./Icons";
 import Modal, { beginDialog, endDialog, FOCUSABLE, isTopDialog } from "./Modal";
-import steve from "../assets/images/steve.png";
+import { SkinHead } from "./SkinPreview";
 
 interface AccountMenuProps {
   open: boolean;
@@ -47,6 +47,32 @@ function AccountMenu(props: AccountMenuProps) {
   const [busy, setBusy] = createSignal(false);
   const [pendingDelete, setPendingDelete] = createSignal<Profile | null>(null);
   const [deleting, setDeleting] = createSignal(false);
+  // Only one sign-in form is shown at a time so the menu stays calm.
+  const [addMethod, setAddMethod] = createSignal<"offline" | "elyby" | "microsoft" | null>(null);
+
+  const methodLabel = () => {
+    switch (addMethod()) {
+      case "offline":
+        return "ADD OFFLINE ACCOUNT";
+      case "elyby":
+        return "ADD ELY.BY ACCOUNT";
+      case "microsoft":
+        return "ADD MICROSOFT ACCOUNT";
+      default:
+        return "ADD AN ACCOUNT";
+    }
+  };
+
+  // Start from the method picker every time the menu is reopened, and do not
+  // carry a half-typed sign-in form (or its error) between sessions.
+  createEffect(() => {
+    if (props.open) return;
+    setAddMethod(null);
+    setValidation("");
+    setElyError("");
+    setMicrosoftError("");
+    setMicrosoftUserCode("");
+  });
 
   // This menu is positioned inside the sidebar rather than using the shared
   // Modal, so give it the same dialog behaviour: focus moves in, Tab stays
@@ -213,7 +239,7 @@ function AccountMenu(props: AccountMenuProps) {
                         props.onClose();
                       }}
                     >
-                      <img class="account-row-avatar" src={account.avatar || steve} alt="" />
+                      <SkinHead src={account.avatar} size={30} class="account-row-avatar" />
                       <span class="account-row-copy">
                         <span class="account-row-name">{account.name}</span>
                         <span class="account-row-kind">{accountKind(account)} account</span>
@@ -240,43 +266,95 @@ function AccountMenu(props: AccountMenuProps) {
           </div>
 
           <div class="account-menu-sections">
-            {/* Offline */}
-            <form class="account-form" onSubmit={submitOffline}>
-              <label class="account-form-label" for="offline-username">
-                ADD OFFLINE ACCOUNT
-              </label>
-              <div class="account-form-row">
-                <input
-                  id="offline-username"
-                  class="text-input"
-                  value={name()}
-                  maxlength="16"
-                  placeholder="Username"
-                  autocomplete="off"
-                  spellcheck={false}
-                  onInput={(event) => setName(event.currentTarget.value)}
-                />
+            <div class="account-add-head">
+              <span class="account-form-label">{methodLabel()}</span>
+              <Show when={addMethod()}>
                 <button
-                  type="submit"
-                  class="btn btn--primary btn--square"
-                  disabled={busy()}
-                  title="Create offline account"
-                  aria-label="Create offline account"
+                  type="button"
+                  class="link-button"
+                  onClick={() => setAddMethod(null)}
                 >
-                  <Plus size={17} />
+                  Choose another type
+                </button>
+              </Show>
+            </div>
+
+            <Show when={addMethod() === null}>
+              <div class="account-methods" role="group" aria-label="Account type">
+                <button
+                  type="button"
+                  class="account-method"
+                  onClick={() => setAddMethod("offline")}
+                >
+                  <span class="account-method-icon">
+                    <User size={16} />
+                  </span>
+                  <span class="account-method-copy">
+                    <strong>Offline</strong>
+                    <small>Local profile · no password</small>
+                  </span>
+                  <ArrowRight size={15} class="account-method-arrow" />
+                </button>
+                <button
+                  type="button"
+                  class="account-method"
+                  onClick={() => setAddMethod("elyby")}
+                >
+                  <span class="account-method-badge">E</span>
+                  <span class="account-method-copy">
+                    <strong>Ely.by</strong>
+                    <small>Custom skin with a password sign-in</small>
+                  </span>
+                  <ArrowRight size={15} class="account-method-arrow" />
+                </button>
+                <button
+                  type="button"
+                  class="account-method"
+                  onClick={() => setAddMethod("microsoft")}
+                >
+                  <span class="account-method-badge">M</span>
+                  <span class="account-method-copy">
+                    <strong>Microsoft</strong>
+                    <small>Your official Minecraft account</small>
+                  </span>
+                  <ArrowRight size={15} class="account-method-arrow" />
                 </button>
               </div>
-              <Show when={validation()}>
-                <p class="form-error">{validation()}</p>
-              </Show>
-            </form>
+            </Show>
 
-            {/* Ely.by */}
-            <form class="account-form" onSubmit={submitElyby}>
-              <label class="account-form-label" for="ely-username">
-                ADD ELY.BY ACCOUNT
-              </label>
-              <div class="account-form-stack">
+            <Show when={addMethod() === "offline"}>
+              <form class="account-form" onSubmit={submitOffline}>
+                <div class="account-form-row">
+                  <input
+                    id="offline-username"
+                    class="text-input"
+                    value={name()}
+                    maxlength="16"
+                    placeholder="Username"
+                    autocomplete="off"
+                    spellcheck={false}
+                    aria-label="Offline username"
+                    onInput={(event) => setName(event.currentTarget.value)}
+                  />
+                  <button
+                    type="submit"
+                    class="btn btn--primary btn--square"
+                    disabled={busy()}
+                    title="Create offline account"
+                    aria-label="Create offline account"
+                  >
+                    <Plus size={17} />
+                  </button>
+                </div>
+                <p class="form-hint">3–16 letters, numbers, or underscores. No sign-in needed.</p>
+                <Show when={validation()}>
+                  <p class="form-error">{validation()}</p>
+                </Show>
+              </form>
+            </Show>
+
+            <Show when={addMethod() === "elyby"}>
+              <form class="account-form" onSubmit={submitElyby}>
                 <input
                   id="ely-username"
                   class="text-input"
@@ -284,6 +362,7 @@ function AccountMenu(props: AccountMenuProps) {
                   placeholder="Ely.by username or email"
                   autocomplete="username"
                   spellcheck={false}
+                  aria-label="Ely.by username or email"
                   onInput={(event) => setElyUsername(event.currentTarget.value)}
                 />
                 <input
@@ -307,24 +386,21 @@ function AccountMenu(props: AccountMenuProps) {
                 <button type="submit" class="btn btn--primary" disabled={elyBusy()}>
                   {elyBusy() ? "Signing in…" : "Sign in with Ely.by"}
                 </button>
-              </div>
-              <Show when={elyError()}>
-                <p class="form-error">{elyError()}</p>
-              </Show>
-            </form>
+                <Show when={elyError()}>
+                  <p class="form-error">{elyError()}</p>
+                </Show>
+              </form>
+            </Show>
 
-            {/* Microsoft */}
-            <form class="account-form" onSubmit={submitMicrosoft}>
-              <label class="account-form-label" for="microsoft-client-id-inline">
-                ADD MICROSOFT ACCOUNT
-              </label>
-              <div class="account-form-stack">
+            <Show when={addMethod() === "microsoft"}>
+              <form class="account-form" onSubmit={submitMicrosoft}>
                 <input
                   id="microsoft-client-id-inline"
                   class="text-input"
                   value={clientIdInput()}
                   placeholder="Azure application (client) ID"
                   spellcheck={false}
+                  aria-label="Azure application client ID"
                   onInput={(event) => setClientIdInput(event.currentTarget.value)}
                 />
                 <button type="submit" class="btn btn--primary" disabled={microsoftBusy()}>
@@ -340,32 +416,32 @@ function AccountMenu(props: AccountMenuProps) {
                 >
                   How to get a client ID
                 </button>
-              </div>
-              <Show when={microsoftUserCode()}>
-                <div class="microsoft-device-code">
-                  <p>Enter this code at Microsoft:</p>
-                  <code class="device-code">{microsoftUserCode()}</code>
-                  <p class="form-hint">{microsoftMessage()}</p>
-                  <button
-                    type="button"
-                    class="link-button"
-                    onClick={() => void openExternal(microsoftVerificationUri())}
-                  >
-                    Open Microsoft sign-in
-                  </button>
-                  <button
-                    type="button"
-                    class="btn btn--ghost btn--small"
-                    onClick={() => setMicrosoftCancelled(true)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </Show>
-              <Show when={microsoftError()}>
-                <p class="form-error">{microsoftError()}</p>
-              </Show>
-            </form>
+                <Show when={microsoftUserCode()}>
+                  <div class="microsoft-device-code">
+                    <p>Enter this code at Microsoft:</p>
+                    <code class="device-code">{microsoftUserCode()}</code>
+                    <p class="form-hint">{microsoftMessage()}</p>
+                    <button
+                      type="button"
+                      class="link-button"
+                      onClick={() => void openExternal(microsoftVerificationUri())}
+                    >
+                      Open Microsoft sign-in
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--ghost btn--small"
+                      onClick={() => setMicrosoftCancelled(true)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </Show>
+                <Show when={microsoftError()}>
+                  <p class="form-error">{microsoftError()}</p>
+                </Show>
+              </form>
+            </Show>
           </div>
 
           <p class="account-menu-note">

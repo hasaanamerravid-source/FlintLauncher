@@ -10,6 +10,8 @@ const [status, setStatus] = createSignal<UpdateStatus>("idle");
 const [version, setVersion] = createSignal<string | null>(null);
 const [notes, setNotes] = createSignal<string | null>(null);
 const [err, setErr] = createSignal<string | null>(null);
+const [progress, setProgress] = createSignal<number | null>(null);
+const [phase, setPhase] = createSignal<"download" | "install">("download");
 
 function isDesktop() {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -42,8 +44,20 @@ function UpdateButton() {
 
   async function apply() {
     setStatus("updating");
-    await installUpdate();
-    setStatus("idle");
+    setProgress(0);
+    setPhase("download");
+    try {
+      await installUpdate((percent, nextPhase) => {
+        setProgress(percent);
+        setPhase(nextPhase);
+      });
+      setStatus("idle");
+    } catch (e) {
+      setErr(String(e));
+      setStatus("error");
+    } finally {
+      setProgress(null);
+    }
   }
 
   const label = () => {
@@ -87,6 +101,29 @@ function UpdateButton() {
         </Show>
         <span>{label()}</span>
       </button>
+      <Show when={status() === "updating"}>
+        <div
+          class="update-progress"
+          role="progressbar"
+          aria-label="Launcher update progress"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress() ?? 0}
+        >
+          <div
+            class="update-progress-fill"
+            style={{ width: `${progress() ?? 6}%` }}
+            classList={{ "update-progress-fill--indeterminate": progress() === null }}
+          />
+        </div>
+        <span class="update-note">
+          {phase() === "install"
+            ? "Installing update, the launcher will restart…"
+            : progress() !== null
+              ? `Downloading update… ${progress()}%`
+              : "Preparing update…"}
+        </span>
+      </Show>
       <Show when={status() === "available"}>
         <span class="update-note">A newer launcher build is ready to install.</span>
       </Show>

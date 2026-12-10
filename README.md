@@ -15,7 +15,7 @@
 ## What it does
 
 - **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
-- **Customizable.** Accent color, 26 sharp Play-page backgrounds, optional wallpaper slideshow, reduced motion, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
+- **Customizable.** Accent color, 32 sharp Play-page backgrounds (26 official + 6 original Flint scenes), optional wallpaper slideshow, reduced motion, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
 - **Offline, Ely.by, and Microsoft accounts.** Create, switch, and delete local profiles; sign in with Ely.by skins or Microsoft; custom skin support where the provider allows it. Offline names are validated as 3 to 16 letters, numbers, or underscores.
 - **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, ETA, pause, resume, and stop while you keep using the launcher.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, verifies downloads against Mojang's SHA-1/size data, and writes the version JSON last so a partial install never looks complete.
@@ -24,6 +24,27 @@
 - **Housekeeping.** Change the game folder with a native folder picker, open the game or version folder, uninstall versions, and open the logs folder directly from the launcher.
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
+
+## What changed in 1.1.8
+
+- **Complete 2D skins.** The Skins page renders a full front-view player built from the skin texture (head, body, arms, legs, hat/jacket overlays) instead of a floating raw texture. Classic and slim models are laid out correctly, and legacy 64×32 skins fall back to mirrored limbs.
+- **Head-only avatars.** The sidebar, account menu, and Settings now crop the player's head out of the skin (face + hat layer) so a full texture is never shown as an avatar.
+- **Redesigned account setup.** The account menu shows one clean method picker (Offline / Ely.by / Microsoft), then a single form for the choice, instead of three stacked forms.
+- **Visible progress.** Mod installs and updates show a small bar with the current file and percentage; launcher self-updates show a download bar before restarting. Game installs keep their byte-accurate bottom bar.
+- **Terminal overhaul.** Search, source and log-level filters, line tags, warning/error colouring, match highlighting, and a **No noise** switch that hides Log4j/XML config chatter. The per-launch Log4j banner was removed.
+- **More appearance options.** Wallpaper dimming, wallpaper blur, and a compact density mode join the accent colour, reduced motion, slideshow, and wallpaper picker.
+- **Design fixes.** Consistent account avatars, corrected skin geometry, and a shared visual language for install/update indicators.
+- Version bumped to **1.1.8**.
+
+## What changed in 1.1.7
+
+- **Play button fix.** The hero button can no longer get stuck on LAUNCHING if a `game-started` event is missed: the launcher reconciles with `game_status` immediately after launch and runs a watchdog fallback. While Minecraft is running the button is a working **STOP** action instead of a disabled RUNNING label, backed by a new shell-free `stop_game` command.
+- **Mods rebuilt in the style of the official Modrinth app.** Browse / Installed / Updates views, a prominent search bar, category chips, sorting, a responsive card grid, and a project detail dialog with description, stats, gallery data and an installable version list.
+- **Dependency downloads fixed.** Required dependencies resolve correctly, including entries that only expose a version id. Dependencies that are already installed are reused, and every download is staged + SHA-1 verified + safety scanned before the existing jar is replaced, so a failed update can never remove a working mod. Installed mods keep their Modrinth icon, title and description.
+- **Update all.** The new Updates view updates every outdated mod for the selected instance in one action.
+- **Six original wallpapers.** Flint Aurora, Cherry Dusk, Nether Ember, End Void, Copper Valley and Midnight Forest, plus a **Surprise me** random-wallpaper action in Settings. The official wallpaper set is unchanged.
+- **Mod metadata + safety.** Per-instance mods, SHA-1 verification, the conservative jar safety scan, update checks and the per-project dependency badges remain.
+- Version bumped to **1.1.7**.
 
 ## What changed in 1.1.6
 

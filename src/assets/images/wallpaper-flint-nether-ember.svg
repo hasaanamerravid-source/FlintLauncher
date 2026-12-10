@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Ember caves with a lava river">
+  <defs>
+    <linearGradient id="cave" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#160707"/>
+      <stop offset="0.5" stop-color="#2a0d09"/>
+      <stop offset="1" stop-color="#0d0505"/>
+    </linearGradient>
+    <radialGradient id="lavaGlow" cx="0.5" cy="0.8" r="0.7">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#ff5e1a" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ff5e1a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="lava" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7a1d05"/>
+      <stop offset="0.3" stop-color="#ff7a18"/>
+      <stop offset="0.55" stop-color="#ffd166"/>
+      <stop offset="0.75" stop-color="#ff6321"/>
+      <stop offset="1" stop-color="#8f2508"/>
+    </linearGradient>
+    <linearGradient id="rock" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3a1610"/>
+      <stop offset="1" stop-color="#160808"/>
+    </linearGradient>
+    <linearGradient id="rockLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5a2417"/>
+      <stop offset="1" stop-color="#2a0e0a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#cave)"/>
+  <rect width="1920" height="1080" fill="url(#lavaGlow)"/>
+  <g fill="#3a1610">
+    <path d="M0 0 H 1920 V 210 L 1760 260 L 1660 180 L 1520 300 L 1400 150 L 1220 270 L 1080 120 L 900 250 L 740 130 L 560 280 L 420 160 L 260 300 L 120 190 L 0 260 Z"/>
+    <path d="M0 0 H 260 L 220 420 L 90 560 L 0 520 Z"/>
+    <path d="M1920 0 H 1660 L 1700 400 L 1840 540 L 1920 500 Z"/>
+  </g>
+  <g fill="url(#rockLight)">
+    <path d="M0 660 L 180 590 L 320 700 L 240 900 L 60 940 L 0 860 Z"/>
+    <path d="M1920 640 L 1720 580 L 1600 700 L 1680 910 L 1860 950 L 1920 860 Z"/>
+  </g>
+  <path d="M0 800 C 320 740 520 840 820 800 C 1120 760 1340 850 1920 780 L 1920 1080 L 0 1080 Z" fill="#1c0907"/>
+  <path d="M0 900 C 280 850 460 920 760 900 C 1080 878 1320 940 1920 890 L 1920 1080 L 0 1080 Z" fill="url(#lava)" opacity="0.95"/>
+  <path d="M120 980 C 420 930 640 990 940 960 C 1240 930 1520 995 1880 960 L 1920 1080 L 0 1080 Z" fill="#ffb347" opacity="0.18"/>
+  <g fill="#1a0806">
+    <path d="M420 820 L 500 760 L 560 830 L 520 900 L 440 900 Z"/>
+    <path d="M1280 800 L 1360 740 L 1430 810 L 1390 890 L 1300 890 Z"/>
+    <path d="M900 830 L 950 790 L 1000 835 L 975 890 L 920 890 Z"/>
+  </g>
+  <g fill="#ffcf7a" opacity="0.85">
+    <circle cx="360" cy="760" r="3"/><circle cx="700" cy="700" r="2.4"/>
+    <circle cx="1120" cy="740" r="3"/><circle cx="1500" cy="690" r="2.6"/>
+    <circle cx="1720" cy="780" r="2.2"/><circle cx="560" cy="880" r="2.4"/>
+    <circle cx="1240" cy="880" r="2"/><circle cx="860" cy="940" r="2.6"/>
+  </g>
+  <g filter="blur(2px)" fill="#ffd88a" opacity="0.35">
+    <rect x="180" y="930" width="360" height="8" rx="4"/>
+    <rect x="1000" y="960" width="420" height="8" rx="4"/>
+    <rect x="1480" y="920" width="300" height="6" rx="3"/>
+  </g>
+</svg>

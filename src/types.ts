@@ -167,6 +167,55 @@ export interface ModEntry {
   icon_url?: string | null;
   update_available?: boolean;
   description?: string | null;
+  installed_as_dependency?: boolean;
+}
+
+export interface ModDependency {
+  project_id: string;
+  version_id?: string | null;
+  dependency_type: string;
+}
+
+export interface ModInstallReport {
+  files: string[];
+  dependencies: string[];
+  skipped: string[];
+}
+
+export interface ModVersionSummary {
+  id: string;
+  name: string;
+  version_number: string;
+  version_type: string;
+  game_versions: string[];
+  loaders: string[];
+  downloads: number;
+  date_published: string;
+  file_name: string;
+  file_size: number;
+  required: ModDependency[];
+}
+
+export interface ModProjectDetail {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  body: string;
+  icon_url?: string | null;
+  downloads: number;
+  followers: number;
+  author: string;
+  categories: string[];
+  loaders: string[];
+  game_versions: string[];
+  project_type: string;
+  client_side: string;
+  server_side: string;
+  source_url: string;
+  license: string;
+  gallery: string[];
+  page_url: string;
 }
 
 export type Tab =

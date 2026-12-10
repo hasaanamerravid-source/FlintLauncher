@@ -5,44 +5,40 @@ import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
-    title: "Redesigned interface",
-    text: "A new hand-written design system: a calm high-contrast dark shell with stronger type hierarchy and consistent buttons, inputs, cards, tabs, dialogs, toggles, download and console surfaces. Your accent color now drives primary actions, active tabs, focus rings and progress.",
+    title: "A real player, not a floating texture",
+    text: "The Skins page now draws a complete 2D front view of your character — head, body, arms and legs — with the hat and jacket layers composited on top. Account rows, the sidebar and Settings show a clean cropped player head instead of the raw skin file.",
   },
   {
-    title: "Ely.by actually works",
-    text: "Ely.by returns skin and cape URLs over http://, which the launcher blocked; they are upgraded to HTTPS now. Players without a skin no longer get a broken image, 2FA and password errors explain the fix, and an expired session is caught before launch instead of failing in-game.",
+    title: "Calmer account setup",
+    text: "Adding an account no longer stacks three forms at once. Pick Offline, Ely.by or Microsoft first, then only that sign-in form appears, with one-tap way back. The account list, active checkmark and delete confirmation stay where they were.",
   },
   {
-    title: "Faster startup",
-    text: "Java detection and memory lookup are deferred to idle time and cached in Rust; slow process spawns and folder scans no longer block other startup work. Pages you have not opened are loaded on demand.",
+    title: "Progress you can see",
+    text: "Game installs already had byte progress; mod installs and updates now show a small task bar with the current file and percentage, and launcher self-updates show a download bar before the restart.",
   },
   {
-    title: "Safer launches",
-    text: "Fast double-clicks can no longer start two launches, requested RAM is clamped to what the computer has, and a full disk no longer leaves a broken partial download behind.",
+    title: "Terminal overhaul",
+    text: "The console is now a proper terminal: search, level and source filters, line tags, warning/error colouring, match highlighting, and a No noise switch that hides Log4j and XML config chatter by default. The per-launch Log4j banner is gone entirely.",
   },
   {
-    title: "Guided Microsoft setup",
-    text: "Settings explains how to register the Azure app step by step, and an obviously malformed client ID is rejected with a message that says what a valid one looks like.",
+    title: "More ways to make it yours",
+    text: "New Appearance controls add wallpaper dimming, wallpaper blur, and a compact density mode, alongside the existing accent colour, motion, slideshow and wallpaper picker.",
   },
   {
-    title: "Remembers your version",
-    text: "The last selected Minecraft version is restored after a restart or crash.",
+    title: "Skin geometry fixed",
+    text: "The old preview placed body parts on the wrong coordinates. The new renderer lays out limbs from the real 16 × 32 front-view model, supports classic and slim arms, and detects legacy 64 × 32 skins so their mirrored limbs are used correctly.",
   },
   {
-    title: "Official Deep Freeze wallpapers",
-    text: "The ten added backgrounds are official Mojang artwork for the Deep Freeze update. Still 26 sharp backgrounds; optional slideshow included.",
+    title: "Smaller design fixes",
+    text: "Account avatars are consistent everywhere, the wallpaper art no longer clips at the edges when a filter is applied, and install/update indicators share one visual language.",
   },
   {
-    title: "Accounts + skins",
-    text: "Offline, Ely.by and Microsoft accounts, classic/slim skin rendering, cape display, skin upload for Microsoft and per-account switching.",
+    title: "Everything from 1.1.7 stays",
+    text: "Modrinth-style mod browsing, dependency installs, update-all, the STOP button, six original wallpapers, verified downloads, per-version instances and signed self-updates are all unchanged.",
   },
   {
-    title: "Per-version instances",
-    text: "Every installed version keeps its own mods, worlds, config, resource packs, shader packs, screenshots and logs. Versions, libraries and assets stay shared.",
-  },
-  {
-    title: "Better mods + versions",
-    text: "Modrinth-only mods with SHA-1 verification, dependencies, updates and conservative safety scans. Incomplete installs are listed and repairable in place with correct loader labels.",
+    title: "Version 1.1.8",
+    text: "A design and polish release focused on skins, account setup, progress and the terminal.",
   },
 ];
 

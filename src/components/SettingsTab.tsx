@@ -8,6 +8,7 @@ import {
   accentColor,
   checkJava,
   accountKindLabel,
+  compactMode,
   consoleOpen,
   customResolution,
   gameDir,
@@ -34,20 +35,26 @@ import {
   showToast,
   systemMemoryMb,
   updateAccentColor,
+  updateCompactMode,
   updateCustomResolution,
   updateMicrosoftClientId,
   updateOptimizeJvm,
   updateReduceMotion,
   updateResolution,
   updateWallpaper,
+  updateWallpaperBlur,
+  updateWallpaperDim,
   updateWallpaperSlideshow,
+  shuffleWallpaper,
   wallpaper,
+  wallpaperBlur,
+  wallpaperDim,
   wallpaperSlideshow,
 } from "../store";
 import UpdateButton from "./UpdateButton";
 import ToggleSwitch from "./ToggleSwitch";
 import { ExternalLink, Folder, JavaCup, Terminal, User } from "./Icons";
-import steve from "../assets/images/steve.png";
+import { SkinHead } from "./SkinPreview";
 
 const FOLDERS: { id: string; label: string }[] = [
   { id: "saves", label: "Worlds" },
@@ -131,6 +138,10 @@ function SettingsTab() {
   function resetAppearance() {
     updateAccentColor("#3c8527");
     updateWallpaper("classic");
+    updateWallpaperSlideshow(false);
+    updateWallpaperDim(0);
+    updateWallpaperBlur(0);
+    updateCompactMode(false);
     updateReduceMotion(false);
     showToast("Appearance reset to the Minecraft defaults.", "success");
   }
@@ -422,6 +433,55 @@ function SettingsTab() {
         </div>
         <div class="settings-inline settings-inline--between">
           <div class="status-copy">
+            <strong>Compact density</strong>
+            <span>Tighter spacing so more fits on screen.</span>
+          </div>
+          <ToggleSwitch
+            checked={compactMode()}
+            onChange={updateCompactMode}
+            label="Compact density"
+          />
+        </div>
+        <div class="settings-field">
+          <div class="settings-label-row">
+            <label class="field-label" for="wallpaper-dim">
+              WALLPAPER DIMMING
+            </label>
+            <span class="settings-value">{wallpaperDim()}%</span>
+          </div>
+          <input
+            id="wallpaper-dim"
+            class="range-input"
+            type="range"
+            min="0"
+            max="80"
+            step="5"
+            value={wallpaperDim()}
+            onInput={(event) => updateWallpaperDim(Number(event.currentTarget.value))}
+          />
+          <p class="field-hint">Darkens the play page art so the Play button and text stand out.</p>
+        </div>
+        <div class="settings-field">
+          <div class="settings-label-row">
+            <label class="field-label" for="wallpaper-blur">
+              WALLPAPER BLUR
+            </label>
+            <span class="settings-value">{wallpaperBlur()} px</span>
+          </div>
+          <input
+            id="wallpaper-blur"
+            class="range-input"
+            type="range"
+            min="0"
+            max="14"
+            step="1"
+            value={wallpaperBlur()}
+            onInput={(event) => updateWallpaperBlur(Number(event.currentTarget.value))}
+          />
+          <p class="field-hint">Adds a soft focus effect behind the launcher chrome.</p>
+        </div>
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
             <strong>Wallpaper slideshow</strong>
             <span>Rotate through every available background.</span>
           </div>
@@ -437,6 +497,9 @@ function SettingsTab() {
             <label class="field-label">PLAY PAGE BACKGROUND</label>
             <button type="button" class="link-button" onClick={resetAppearance}>
               Reset appearance
+            </button>
+            <button type="button" class="link-button" onClick={shuffleWallpaper}>
+              Surprise me
             </button>
           </div>
           <div class="wallpaper-grid">
@@ -510,7 +573,7 @@ function SettingsTab() {
             >
               {(active) => (
                 <>
-                  <img class="settings-avatar" src={active().avatar || steve} alt="" />
+                  <SkinHead src={active().avatar} size={32} class="settings-avatar" />
                   <span class="status-copy">
                     <strong>{active().name}</strong>
                     <span>{accountKindLabel(active())}</span>

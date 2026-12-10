@@ -102,32 +102,28 @@ jobs:
           tagName: flintlauncher-v__VERSION__
           releaseName: "FlintLauncher v__VERSION__"
           releaseBody: |
-            **FlintLauncher v__VERSION__** (1.1.6): a from-scratch GUI redesign, working Ely.by skins + clearer errors, faster startup, safer launches, and official Deep Freeze wallpapers.
+            **FlintLauncher v__VERSION__**: skins you can actually see, a calmer account screen, visible progress for every install and update, and a rebuilt terminal.
 
-            **Redesign**
-            - New hand-written design system across every page: dark high-contrast shell, real type hierarchy, consistent buttons, inputs, cards, tabs, dialogs, toggles, download bar and console.
-            - The accent color now drives primary actions, active tabs, focus rings and progress.
-            - No utility framework and no dead styles.
+            **Skins + accounts**
+            - The Skins page draws a complete 2D front-view player from the skin texture: head, body, arms, legs, plus hat and jacket overlays. Classic and slim models are laid out correctly, and legacy 64x32 skins use their mirrored limbs.
+            - Account rows, the sidebar and Settings show a clean head-only avatar instead of the raw skin file.
+            - Adding an account is one method picker (Offline / Ely.by / Microsoft) and a single form, not three stacked forms.
 
-            **Ely.by**
-            - Skin/cape URLs upgraded from http:// to HTTPS (the webview blocked them).
-            - No broken 404 skin image for players without a skin.
-            - 2FA + invalid-password errors say what to do; expired sessions are reported before launch.
+            **Progress + terminal**
+            - Mod installs and updates show a small task bar with the current file and percentage.
+            - Launcher self-updates show a download bar before the restart.
+            - The console is a real terminal: search with match highlighting, source and log-level filters, line tags, warning/error colours, and a **No noise** switch that hides Log4j/XML config chatter by default. Terminal text is selectable and copyable.
 
-            **Performance + reliability**
-            - Java detection and memory lookup deferred + cached; blocking spawns and folder scans moved off the async runtime.
-            - Code-split non-Play pages and the install dialog.
-            - Double-launch guard, RAM clamped to physical memory, full-disk `.part` cleanup.
-            - Last selected version is restored after restart.
+            **Mods (from 1.1.7)**
+            - Modrinth-style Browse / Installed / Updates views with a card grid, category chips, sorting and project detail pages.
+            - Required dependencies resolve correctly (including version-only entries), already-installed dependencies are reused, and every download is staged, SHA-1 verified and safety scanned before the old jar is replaced.
+            - Update-all for an instance, dependency badges, and real Modrinth icons/titles/descriptions.
 
-            **Accounts + instances + mods**
-            - Offline, Ely.by and Microsoft accounts; classic/slim skins, capes, PNG upload; guided Azure setup.
-            - Per-version instances for mods, saves, config, packs, screenshots and logs.
-            - Modrinth-only mods with verification, dependencies, updates and conservative safety scans. Not an antivirus.
-            - Incomplete installs are listed and repaired in place.
-
-            **Wallpapers**
-            - Official Mojang Deep Freeze artwork; 26 total; optional slideshow.
+            **Customization + design fixes**
+            - New Appearance controls: wallpaper dimming, wallpaper blur and compact density, alongside accent colour, reduced motion, slideshow and the wallpaper picker.
+            - Correct skin geometry, consistent avatars, and shared progress styling across installs, mods and updates.
+            - Six original Flint SVG wallpapers join the official set; **Surprise me** picks one at random.
+            - The Play button becomes a working STOP while Minecraft runs, with a backend status reconciliation and watchdog.
 
             Requires the Java runtime declared by each version. FlintLauncher is an unofficial fan project, not affiliated with Mojang Studios or Microsoft.
           releaseDraft: true

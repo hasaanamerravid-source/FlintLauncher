@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Aurora over snowy mountains">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#050d1c"/>
+      <stop offset="0.45" stop-color="#0b2038"/>
+      <stop offset="1" stop-color="#16324a"/>
+    </linearGradient>
+    <linearGradient id="auroraA" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ef0b0" stop-opacity="0"/>
+      <stop offset="0.25" stop-color="#3ef0b0" stop-opacity="0.55"/>
+      <stop offset="0.62" stop-color="#59c8ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#8f7bff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="auroraB" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8f7bff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#b06bff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#3ef0b0" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.7" r="0.75">
+      <stop offset="0" stop-color="#8fe8ff" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#8fe8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mountain" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b3550"/>
+      <stop offset="1" stop-color="#0a1626"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d8ecff"/>
+      <stop offset="1" stop-color="#7ea8cc"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+  <g fill="#dff2ff">
+    <circle cx="180" cy="120" r="2"/><circle cx="340" cy="220" r="1.6"/>
+    <circle cx="520" cy="90" r="1.4"/><circle cx="700" cy="180" r="2.1"/>
+    <circle cx="900" cy="70" r="1.5"/><circle cx="1120" cy="150" r="1.8"/>
+    <circle cx="1320" cy="80" r="1.4"/><circle cx="1520" cy="200" r="2"/>
+    <circle cx="1700" cy="110" r="1.6"/><circle cx="1830" cy="250" r="1.4"/>
+    <circle cx="260" cy="330" r="1.2"/><circle cx="660" cy="360" r="1.3"/>
+    <circle cx="1040" cy="300" r="1.2"/><circle cx="1450" cy="340" r="1.4"/>
+  </g>
+  <g filter="blur(24px)" opacity="0.9">
+    <path d="M-100 300 C 260 150 520 420 860 260 C 1180 110 1420 360 2020 180 L 2020 520 C 1520 610 1140 430 820 560 C 520 680 220 470 -100 600 Z" fill="url(#auroraA)"/>
+    <path d="M-80 470 C 320 340 560 560 920 420 C 1260 290 1540 500 2000 360 L 2000 640 C 1500 720 1180 560 840 690 C 520 800 200 620 -80 740 Z" fill="url(#auroraB)"/>
+  </g>
+  <path d="M0 760 L 260 520 L 420 690 L 620 470 L 860 720 L 1080 540 L 1300 740 L 1520 520 L 1760 730 L 1920 610 L 1920 1080 L 0 1080 Z" fill="url(#mountain)"/>
+  <path d="M260 520 L 330 596 L 300 590 L 360 656 L 420 690 L 360 690 L 300 640 Z" fill="url(#snow)" opacity="0.85"/>
+  <path d="M620 470 L 700 566 L 665 558 L 735 642 L 860 720 L 690 720 L 650 640 Z" fill="url(#snow)" opacity="0.9"/>
+  <path d="M1080 540 L 1160 630 L 1120 622 L 1190 700 L 1300 740 L 1140 760 L 1100 660 Z" fill="url(#snow)" opacity="0.8"/>
+  <path d="M1520 520 L 1600 612 L 1560 600 L 1630 682 L 1760 730 L 1560 748 L 1530 636 Z" fill="url(#snow)" opacity="0.85"/>
+  <path d="M0 900 C 300 820 620 950 960 880 C 1280 815 1600 930 1920 860 L 1920 1080 L 0 1080 Z" fill="#071120"/>
+  <g fill="#0d2035">
+    <path d="M120 905 l 26 -70 l 26 70 z"/>
+    <path d="M150 918 l 34 -92 l 34 92 z"/>
+    <path d="M1740 890 l 30 -78 l 30 78 z"/>
+    <path d="M1776 904 l 40 -104 l 40 104 z"/>
+  </g>
+</svg>

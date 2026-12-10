@@ -1,83 +1,215 @@
-import { For } from "solid-js";
-import steve from "../assets/images/steve.png";
+import { createSignal, For } from "solid-js";
+import steve from "../assets/images/steve-skin.png";
 
-interface Piece {
-  name: string;
+/**
+ * Skin geometry is described in Minecraft skin pixels, not screen pixels, so
+ * the same face data can be rendered at any size. The front view of a player
+ * model is 16 × 32 skin pixels; the legacy 64 × 32 format mirrors the right
+ * arm and leg onto the left side and has no second (overlay) layer.
+ */
+const MODEL_W = 16;
+const MODEL_H = 32;
+const SCALE = 8;
+
+interface Rect {
   x: number;
   y: number;
   w: number;
   h: number;
-  sx: number;
-  sy: number;
-  sw?: number;
-  sh?: number;
 }
 
-const SCALE = 4;
-
-// Classic 64×64 Minecraft skin front view. Pixel sprites are cropped with CSS;
-// no canvas/CORS access to remote skin servers is needed.
-const PIECES: Piece[] = [
-  { name: "head", x: 32, y: 0, w: 32, h: 32, sx: 8, sy: 8, sw: 8, sh: 8 },
-  { name: "head-overlay", x: 32, y: 0, w: 32, h: 32, sx: 40, sy: 8, sw: 8, sh: 8 },
-  { name: "body", x: 32, y: 32, w: 32, h: 48, sx: 20, sy: 20, sw: 8, sh: 12 },
-  { name: "body-overlay", x: 32, y: 32, w: 32, h: 48, sx: 20, sy: 36, sw: 8, sh: 12 },
-  { name: "right-arm", x: 16, y: 32, w: 16, h: 48, sx: 44, sy: 20, sw: 4, sh: 12 },
-  { name: "right-arm-overlay", x: 16, y: 32, w: 16, h: 48, sx: 44, sy: 36, sw: 4, sh: 12 },
-  { name: "left-arm", x: 48, y: 32, w: 16, h: 48, sx: 36, sy: 52, sw: 4, sh: 12 },
-  { name: "left-arm-overlay", x: 48, y: 32, w: 16, h: 48, sx: 52, sy: 52, sw: 4, sh: 12 },
-  { name: "right-leg", x: 32, y: 80, w: 16, h: 48, sx: 4, sy: 20, sw: 4, sh: 12 },
-  { name: "right-leg-overlay", x: 32, y: 80, w: 16, h: 48, sx: 4, sy: 36, sw: 4, sh: 12 },
-  { name: "left-leg", x: 48, y: 80, w: 16, h: 48, sx: 20, sy: 52, sw: 4, sh: 12 },
-  { name: "left-leg-overlay", x: 48, y: 80, w: 16, h: 48, sx: 4, sy: 52, sw: 4, sh: 12 },
-];
-
-function piecesForModel(slim: boolean): Piece[] {
-  if (!slim) return PIECES;
-  return PIECES.map((piece) => {
-    if (piece.name.startsWith("right-arm")) {
-      return { ...piece, w: 12, sw: 3, x: piece.x + 4 };
-    }
-    if (piece.name.startsWith("left-arm")) {
-      return { ...piece, w: 12, sw: 3, x: piece.x - 4 };
-    }
-    return piece;
-  });
+interface Layer {
+  name: string;
+  box: Rect;
+  /** Source rectangle inside the skin texture, in skin pixels. */
+  src: Rect;
+  overlay?: boolean;
 }
 
-function pieceStyle(piece: Piece, image: string) {
-  const renderW = piece.w;
-  const renderH = piece.h;
-  // `w/h` above are rendered px; source extent defaults to rendered/SCALE.
-  const sourceW = piece.sw ?? renderW / SCALE;
-  const scale = renderW / sourceW; // rendered px per skin pixel (4)
+function skinLayers(slim: boolean, legacy: boolean): Layer[] {
+  const armW = slim ? 3 : 4;
+  const armOffset = slim ? 1 : 0;
+  const layers: Layer[] = [
+    // Head: front face and hat overlay.
+    { name: "head", box: { x: 4, y: 0, w: 8, h: 8 }, src: { x: 8, y: 8, w: 8, h: 8 } },
+    // Body.
+    { name: "body", box: { x: 4, y: 8, w: 8, h: 12 }, src: { x: 20, y: 20, w: 8, h: 12 } },
+    // Arms. Classic is 4 px wide, slim is 3 px wide and inset by one pixel.
+    {
+      name: "arm-right",
+      box: { x: armOffset, y: 8, w: armW, h: 12 },
+      src: { x: 44, y: 20, w: armW, h: 12 },
+    },
+    {
+      name: "arm-left",
+      box: { x: 12, y: 8, w: armW, h: 12 },
+      // Legacy skins mirror the right arm; modern skins have a separate left.
+      src: legacy ? { x: 44, y: 20, w: armW, h: 12 } : { x: 36, y: 52, w: armW, h: 12 },
+    },
+    // Legs.
+    {
+      name: "leg-right",
+      box: { x: 4, y: 20, w: 4, h: 12 },
+      src: { x: 4, y: 20, w: 4, h: 12 },
+    },
+    {
+      name: "leg-left",
+      box: { x: 8, y: 20, w: 4, h: 12 },
+      src: legacy ? { x: 4, y: 20, w: 4, h: 12 } : { x: 20, y: 52, w: 4, h: 12 },
+    },
+  ];
+
+  if (legacy) return layers;
+
+  // Second layer (hat, jacket, sleeves, trousers). Drawn above the base so
+  // transparent pixels in the overlay let the skin underneath show through.
+  layers.push(
+    {
+      name: "head-overlay",
+      box: { x: 4, y: 0, w: 8, h: 8 },
+      src: { x: 40, y: 8, w: 8, h: 8 },
+      overlay: true,
+    },
+    {
+      name: "body-overlay",
+      box: { x: 4, y: 8, w: 8, h: 12 },
+      src: { x: 20, y: 36, w: 8, h: 12 },
+      overlay: true,
+    },
+    {
+      name: "arm-right-overlay",
+      box: { x: armOffset, y: 8, w: armW, h: 12 },
+      src: { x: 44, y: 36, w: armW, h: 12 },
+      overlay: true,
+    },
+    {
+      name: "arm-left-overlay",
+      box: { x: 12, y: 8, w: armW, h: 12 },
+      src: { x: 52, y: 52, w: armW, h: 12 },
+      overlay: true,
+    },
+    {
+      name: "leg-right-overlay",
+      box: { x: 4, y: 20, w: 4, h: 12 },
+      src: { x: 4, y: 36, w: 4, h: 12 },
+      overlay: true,
+    },
+    {
+      name: "leg-left-overlay",
+      box: { x: 8, y: 20, w: 4, h: 12 },
+      src: { x: 4, y: 52, w: 4, h: 12 },
+      overlay: true,
+    },
+  );
+
+  return layers;
+}
+
+function urlFor(src: string): string {
+  return `url("${src.replace(/"/g, "%22")}")`;
+}
+
+function layerStyle(layer: Layer, image: string) {
+  const { box, src } = layer;
   return {
-    left: `${piece.x}px`,
-    top: `${piece.y}px`,
-    width: `${renderW}px`,
-    height: `${renderH}px`,
+    left: `${box.x * SCALE}px`,
+    top: `${box.y * SCALE}px`,
+    width: `${box.w * SCALE}px`,
+    height: `${box.h * SCALE}px`,
     "background-image": image,
-    "background-size": `${64 * scale}px ${64 * scale}px`,
-    "background-position": `-${piece.sx * scale}px -${piece.sy * scale}px`,
+    "background-size": `${64 * SCALE}px ${64 * SCALE}px`,
+    "background-position": `-${src.x * SCALE}px -${src.y * SCALE}px`,
   };
 }
 
-function SkinPreview(props: { src?: string | null; alt?: string; slim?: boolean }) {
+interface SkinPreviewProps {
+  src?: string | null;
+  alt?: string;
+  slim?: boolean;
+}
+
+/**
+ * Full 2D player built from the skin texture. Used on the Skins page, where a
+ * complete character is the point. Compact account surfaces use {@link SkinHead}
+ * instead so a raw texture is never shown as an avatar.
+ */
+function SkinPreview(props: SkinPreviewProps) {
+  const [legacy, setLegacy] = createSignal(false);
   const source = () => props.src || steve;
-  const image = () => `url("${source().replace(/"/g, "%22")}")`;
-  const pieces = () => piecesForModel(Boolean(props.slim));
+  const image = () => urlFor(source());
+  const layers = () => skinLayers(Boolean(props.slim), legacy());
 
   return (
-    <div class="skin-preview" role="img" aria-label={props.alt ?? "Current skin preview"}>
-      <div class="skin-figure" style={{ "--skin-image": image() }}>
-        <For each={pieces()}>
-          {(piece) => (
-            <div class="skin-piece" classList={{ [`skin-piece--${piece.name}`]: true }} style={pieceStyle(piece, image())} />
+    <div
+      class="skin-preview"
+      style={{ width: `${MODEL_W * SCALE}px`, height: `${MODEL_H * SCALE}px` }}
+      role="img"
+      aria-label={props.alt ?? "Current skin preview"}
+    >
+      <div class="skin-figure">
+        <For each={layers()}>
+          {(layer) => (
+            <div
+              class="skin-piece"
+              classList={{
+                [`skin-piece--${layer.name}`]: true,
+                "skin-piece--overlay": Boolean(layer.overlay),
+              }}
+              style={layerStyle(layer, image())}
+            />
           )}
         </For>
       </div>
-      <img class="skin-texture" src={source()} alt="" />
+      {/* Detects legacy 64×32 textures so mirrored limbs are used and the
+          empty second-layer regions are not sampled. Never displayed. */}
+      <img
+        class="skin-probe"
+        src={source()}
+        alt=""
+        aria-hidden="true"
+        onLoad={(event) => setLegacy(event.currentTarget.naturalHeight < 64)}
+        onError={() => setLegacy(false)}
+      />
     </div>
+  );
+}
+
+interface SkinHeadProps {
+  src?: string | null;
+  size?: number;
+  class?: string;
+}
+
+/**
+ * The player's head (face + hat layer) cropped straight out of a skin texture.
+ * Used anywhere an account avatar appears: sidebar, account list, settings.
+ */
+export function SkinHead(props: SkinHeadProps) {
+  const size = () => props.size ?? 32;
+  const source = () => props.src || steve;
+  return (
+    <span
+      class={`skin-head${props.class ? ` ${props.class}` : ""}`}
+      style={{ width: `${size()}px`, height: `${size()}px` }}
+      aria-hidden="true"
+    >
+      <span
+        class="skin-head__layer"
+        style={{
+          "background-image": urlFor(source()),
+          "background-size": `${8 * size()}px ${8 * size()}px`,
+          "background-position": `-${size()}px -${size()}px`,
+        }}
+      />
+      <span
+        class="skin-head__layer skin-head__overlay"
+        style={{
+          "background-image": urlFor(source()),
+          "background-size": `${8 * size()}px ${8 * size()}px`,
+          "background-position": `-${5 * size()}px -${size()}px`,
+        }}
+      />
+    </span>
   );
 }
 

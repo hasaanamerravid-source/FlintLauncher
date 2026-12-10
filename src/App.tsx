@@ -3,6 +3,7 @@ import {
   accentColor,
   checkJava,
   clearError,
+  compactMode,
   consoleOpen,
   currentTab,
   error,
@@ -18,6 +19,8 @@ import {
   setCurrentTab,
   updateWallpaper,
   wallpaper,
+  wallpaperBlur,
+  wallpaperDim,
   wallpaperSlideshow,
   WALLPAPERS,
 } from "./store";
@@ -87,20 +90,26 @@ function App() {
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
         target.tagName === "SELECT");
+    // The page is locked against accidental selection, but the terminal is
+    // meant to be read and copied: anything inside [data-selectable] keeps
+    // native selection, Ctrl+C and the context menu.
+    const isAllowedTarget = (target: EventTarget | null): boolean =>
+      isTypingTarget(target) ||
+      (target instanceof HTMLElement && Boolean(target.closest("[data-selectable]")));
 
     const onCopy = (event: ClipboardEvent) => {
-      if (!isTypingTarget(event.target)) event.preventDefault();
+      if (!isAllowedTarget(event.target)) event.preventDefault();
     };
     const onCut = (event: ClipboardEvent) => {
-      if (!isTypingTarget(event.target)) event.preventDefault();
+      if (!isAllowedTarget(event.target)) event.preventDefault();
     };
     const onSelectStart = (event: Event) => {
-      if (!isTypingTarget(event.target)) event.preventDefault();
+      if (!isAllowedTarget(event.target)) event.preventDefault();
     };
     // Keep the page locked, but let real form fields reach the OS context
     // menu: Shift+F10 is the only keyboard route to paste and spellcheck.
     const onContextMenu = (event: Event) => {
-      if (!isTypingTarget(event.target)) event.preventDefault();
+      if (!isAllowedTarget(event.target)) event.preventDefault();
     };
     const onDragStart = (event: Event) => event.preventDefault();
     const onDrop = (event: Event) => event.preventDefault();
@@ -138,7 +147,7 @@ function App() {
         event.preventDefault();
         return;
       }
-      if (lockedKeys.has(key) && !isTypingTarget(event.target)) {
+      if (lockedKeys.has(key) && !isAllowedTarget(event.target)) {
         event.preventDefault();
       }
     };
@@ -223,7 +232,14 @@ function App() {
   });
 
   return (
-    <div class="app-shell">
+    <div
+      class="app-shell"
+      classList={{ "app-shell--compact": compactMode() }}
+      style={{
+        "--wallpaper-dim": String(wallpaperDim() / 100),
+        "--wallpaper-blur": `${wallpaperBlur()}px`,
+      }}
+    >
       <div class="app-body">
         <Sidebar />
 
