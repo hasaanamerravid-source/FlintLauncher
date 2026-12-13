@@ -44,11 +44,13 @@ import {
   updateWallpaper,
   updateWallpaperBlur,
   updateWallpaperDim,
+  updateWallpaperRandomOnStart,
   updateWallpaperSlideshow,
   shuffleWallpaper,
   wallpaper,
   wallpaperBlur,
   wallpaperDim,
+  wallpaperRandomOnStart,
   wallpaperSlideshow,
 } from "../store";
 import UpdateButton from "./UpdateButton";
@@ -69,6 +71,13 @@ function SettingsTab() {
   const [dirInput, setDirInput] = createSignal("");
   const [widthInput, setWidthInput] = createSignal(String(resolutionWidth()));
   const [heightInput, setHeightInput] = createSignal(String(resolutionHeight()));
+  const [wallpaperQuery, setWallpaperQuery] = createSignal("");
+
+  const visibleWallpapers = createMemo(() => {
+    const query = wallpaperQuery().trim().toLowerCase();
+    if (!query) return WALLPAPERS;
+    return WALLPAPERS.filter((item) => item.name.toLowerCase().includes(query));
+  });
 
   createEffect(() => {
     setDirInput(gameDir());
@@ -139,6 +148,7 @@ function SettingsTab() {
     updateAccentColor("#3c8527");
     updateWallpaper("classic");
     updateWallpaperSlideshow(false);
+    updateWallpaperRandomOnStart(false);
     updateWallpaperDim(0);
     updateWallpaperBlur(0);
     updateCompactMode(false);
@@ -361,7 +371,7 @@ function SettingsTab() {
           <button
             type="button"
             class="btn btn--small btn--ghost"
-            onClick={() => void checkJava(selectedVersion())}
+            onClick={() => void checkJava(selectedVersion(), true)}
           >
             <JavaCup size={15} />
             Check again
@@ -491,6 +501,17 @@ function SettingsTab() {
             label="Wallpaper slideshow"
           />
         </div>
+        <div class="settings-inline settings-inline--between">
+          <div class="status-copy">
+            <strong>Random wallpaper on startup</strong>
+            <span>Pick a different background each time the launcher opens.</span>
+          </div>
+          <ToggleSwitch
+            checked={wallpaperRandomOnStart()}
+            onChange={updateWallpaperRandomOnStart}
+            label="Random wallpaper on startup"
+          />
+        </div>
 
         <div class="settings-field">
           <div class="settings-label-row">
@@ -502,8 +523,21 @@ function SettingsTab() {
               Surprise me
             </button>
           </div>
+          <div class="wallpaper-toolbar">
+            <input
+              class="text-input wallpaper-search"
+              type="search"
+              placeholder="Search wallpapers"
+              aria-label="Search wallpapers"
+              value={wallpaperQuery()}
+              onInput={(event) => setWallpaperQuery(event.currentTarget.value)}
+            />
+            <span class="wallpaper-count">
+              {visibleWallpapers().length} of {WALLPAPERS.length}
+            </span>
+          </div>
           <div class="wallpaper-grid">
-            <For each={WALLPAPERS}>
+            <For each={visibleWallpapers()}>
               {(item) => (
                 <button
                   type="button"
@@ -519,6 +553,9 @@ function SettingsTab() {
               )}
             </For>
           </div>
+          <Show when={visibleWallpapers().length === 0}>
+            <p class="field-hint">No wallpapers match “{wallpaperQuery()}”.</p>
+          </Show>
         </div>
       </section>
 

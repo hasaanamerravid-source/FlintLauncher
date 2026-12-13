@@ -231,8 +231,13 @@ function ModsTab() {
     });
   }
 
+  // Every search gets a generation. A slower, older request must never
+  // overwrite the results of a newer filter/sort change.
+  let searchGeneration = 0;
+
   async function runSearch(append = false) {
-    if (loading() || loadingMore()) return;
+    if (append && (loading() || loadingMore())) return;
+    const generation = ++searchGeneration;
     if (append) setLoadingMore(true);
     else {
       setLoading(true);
@@ -250,16 +255,20 @@ function ModsTab() {
         category: category(),
         offset,
       });
+      if (generation !== searchGeneration) return;
       setResults((previous) => (append ? [...previous, ...hits] : hits));
       setSearched(true);
     } catch (e) {
+      if (generation !== searchGeneration) return;
       if (!append) setResults([]);
       setSearched(true);
       setInstallError("Couldn't search Modrinth. Check your connection and try again.");
       setInstallErrorDetails(String(e));
     } finally {
-      setLoading(false);
-      setLoadingMore(false);
+      if (generation === searchGeneration) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -307,18 +316,21 @@ function ModsTab() {
   async function applyUpdate(entry: ModEntry) {
     if (!entry.project_id) return;
     if (busyProjects().has(entry.project_id)) return;
+    const instance = instanceVersion();
+    const game = gameVersion();
+    const modLoader = loader();
     markBusy(entry.project_id, true);
     try {
       await updateMod({
-        versionId: instanceVersion(),
+        versionId: instance,
         projectId: entry.project_id,
-        gameVersion: gameVersion(),
-        loader: loader(),
+        gameVersion: game,
+        loader: modLoader,
       });
       await checkModUpdates({
-        versionId: instanceVersion(),
-        gameVersion: gameVersion(),
-        loader: loader(),
+        versionId: instance,
+        gameVersion: game,
+        loader: modLoader,
       }).catch(() => []);
     } catch (e) {
       setInstallError("Couldn't update this mod. Check the connection and try again.");
@@ -332,6 +344,11 @@ function ModsTab() {
     if (updatingAll()) return;
     const targets = installedMods().filter((entry) => entry.update_available && entry.project_id);
     if (targets.length === 0) return;
+    // Pin the instance for the whole batch: switching instances mid-loop must
+    // not install the remaining updates somewhere else.
+    const instance = instanceVersion();
+    const game = gameVersion();
+    const modLoader = loader();
     setUpdatingAll(true);
     setInstallError("");
     try {
@@ -340,19 +357,19 @@ function ModsTab() {
         markBusy(entry.project_id, true);
         try {
           await updateMod({
-            versionId: instanceVersion(),
+            versionId: instance,
             projectId: entry.project_id,
-            gameVersion: gameVersion(),
-            loader: loader(),
+            gameVersion: game,
+            loader: modLoader,
           });
         } finally {
           markBusy(entry.project_id, false);
         }
       }
       await checkModUpdates({
-        versionId: instanceVersion(),
-        gameVersion: gameVersion(),
-        loader: loader(),
+        versionId: instance,
+        gameVersion: game,
+        loader: modLoader,
       }).catch(() => []);
     } catch (e) {
       setInstallError("Some mods could not be updated. Check the details below.");
@@ -379,12 +396,15 @@ function ModsTab() {
           loader: loader(),
         }),
       ]);
+      // The dialog may have been closed or reopened for another project while
+      // these requests were in flight.
+      if (detailHit()?.id !== hit.id) return;
       setDetailProject(project);
       setDetailVersions(versions);
     } catch (e) {
-      setDetailError(String(e));
+      if (detailHit()?.id === hit.id) setDetailError(String(e));
     } finally {
-      setDetailLoading(false);
+      if (detailHit()?.id === hit.id) setDetailLoading(false);
     }
   }
 

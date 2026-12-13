@@ -15,7 +15,7 @@
 ## What it does
 
 - **Minecraft: Java Edition plus mod loaders.** The installer supports Vanilla, Fabric, Quilt, Forge, and NeoForge, each in its own version folder.
-- **Customizable.** Accent color, 32 sharp Play-page backgrounds (26 official + 6 original Flint scenes), optional wallpaper slideshow, reduced motion, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
+- **Customizable.** Accent color, 37 sharp Play-page backgrounds (all official Mojang artwork) with wallpaper search, optional slideshow or a random background on startup, reduced motion, custom resolution, JVM performance flags, and per-installation icons are configurable from Settings.
 - **Offline, Ely.by, and Microsoft accounts.** Create, switch, and delete local profiles; sign in with Ely.by skins or Microsoft; custom skin support where the provider allows it. Offline names are validated as 3 to 16 letters, numbers, or underscores.
 - **Explicit, non-blocking downloads.** Opening the launcher only scans local files. Installing a version requires confirmation, then downloads in a bottom bar with overall byte progress, speed, ETA, pause, resume, and stop while you keep using the launcher.
 - **Real installs.** The launcher reads Mojang's version metadata, downloads the client, libraries, native files, asset index, and assets, verifies downloads against Mojang's SHA-1/size data, and writes the version JSON last so a partial install never looks complete.
@@ -24,6 +24,17 @@
 - **Housekeeping.** Change the game folder with a native folder picker, open the game or version folder, uninstall versions, and open the logs folder directly from the launcher.
 - **Signed self-updates.** The update button reads `latest.json` from GitHub Releases, verifies the signed bundle, installs it, and restarts.
 - **Windows, macOS, and Linux builds** produced in CI, including a universal macOS application.
+
+## What changed in 1.1.9
+
+- **Eleven more official wallpapers.** Trails & Tales, Nether Update, Caves & Cliffs, The Wild Update, Mounts of Mayhem, Bundles of Bravery, Chase the Skies Sunset, Tricky Trials, Mining in the Sunset, Pale Garden, and Wilderness Bound join the gallery: 37 sharp Play-page backgrounds, all official Mojang artwork. The six hand-drawn Flint scenes were removed.
+- **Wallpaper search.** The Appearance picker filters by name, shows how many match, and explains an empty result.
+- **Random wallpaper on startup.** Optional: picks a different background each time the launcher opens.
+- **Squared sliders restored.** The memory and wallpaper sliders are back to the beveled square Minecraft-style track and thumb, and the RAM fill is no longer hidden under the native track.
+- **Cleaner uninstalls.** The remove-version dialog can optionally delete that version's instance data (worlds, mods, configs, screenshots, logs); it is kept by default.
+- **Hardening.** Account and config files are private to the current user on Unix; remote metadata file names, asset hashes, and `inheritsFrom` ids are validated before touching disk; mod safety scans cap per-entry reads to resist zip bombs; mod staging names are sanitized; external links are limited to http(s)/mailto; and the unused opener path permission was removed.
+- **Small fixes.** A transient accounts-file read error no longer clears the account list, the delete-account toast names the right account type, and a sign-in error containing non-ASCII text can no longer panic the launcher.
+- Version bumped to **1.1.9**.
 
 ## What changed in 1.1.8
 
@@ -42,7 +53,7 @@
 - **Mods rebuilt in the style of the official Modrinth app.** Browse / Installed / Updates views, a prominent search bar, category chips, sorting, a responsive card grid, and a project detail dialog with description, stats, gallery data and an installable version list.
 - **Dependency downloads fixed.** Required dependencies resolve correctly, including entries that only expose a version id. Dependencies that are already installed are reused, and every download is staged + SHA-1 verified + safety scanned before the existing jar is replaced, so a failed update can never remove a working mod. Installed mods keep their Modrinth icon, title and description.
 - **Update all.** The new Updates view updates every outdated mod for the selected instance in one action.
-- **Six original wallpapers.** Flint Aurora, Cherry Dusk, Nether Ember, End Void, Copper Valley and Midnight Forest, plus a **Surprise me** random-wallpaper action in Settings. The official wallpaper set is unchanged.
+- **Six original wallpapers.** Flint Aurora, Cherry Dusk, Nether Ember, End Void, Copper Valley and Midnight Forest, plus a **Surprise me** random-wallpaper action in Settings. The official wallpaper set is unchanged. (These six were replaced with official Mojang artwork in 1.1.9.)
 - **Mod metadata + safety.** Per-instance mods, SHA-1 verification, the conservative jar safety scan, update checks and the per-project dependency badges remain.
 - Version bumped to **1.1.7**.
 
@@ -285,6 +296,7 @@ The parser tests include Mojang's real `26.3` metadata and a minimal modern mani
 - Source code: MIT. See [LICENSE](LICENSE).
 - Minecraft art, the Java Edition logo, game icons, Steve skin, and the official wallpapers already in `src/assets/images`: property of Mojang Studios/Microsoft. Those artworks are included for a non-commercial fan project and were sourced from the Minecraft Wiki's copies of official Mojang artwork. Remove or replace them if you redistribute this for other purposes.
 - The ten added `wallpaper-deep-freeze.jpg`, `wallpaper-deep-freeze-key-art.jpg`, `wallpaper-frozen-steve.jpg`, `wallpaper-brittle-ice-crevice.jpg`, `wallpaper-ice-crystals.jpg`, `wallpaper-large-icicles.jpg`, `wallpaper-grand-hall.jpg`, `wallpaper-cold-sulfur-cubes.jpg`, `wallpaper-deep-freeze-name-reveal.jpg`, `wallpaper-deep-freeze-promo.jpg`: official Mojang Studios **Deep Freeze** update artwork and screenshots, as republished by the Minecraft Wiki. Copyrighted Mojang artwork is included for this non-commercial fan project under the [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines); remove or replace it if you redistribute this for other purposes.
+- The eleven added `wallpaper-trails-and-tales.jpg`, `wallpaper-nether-update.jpg`, `wallpaper-caves-and-cliffs.jpg`, `wallpaper-wild-update.jpg`, `wallpaper-mounts-of-mayhem.jpg`, `wallpaper-bundles-of-bravery.jpg`, `wallpaper-chase-the-skies-sky.jpg`, `wallpaper-trial-spawner.jpg`, `wallpaper-mining-sunset.jpg`, `wallpaper-pale-garden.jpg`, `wallpaper-wilderness-bound.jpg`: official Mojang Studios artwork for their respective Minecraft updates, as republished by the Minecraft Wiki. Covered by the same [Minecraft Usage Guidelines](https://www.minecraft.net/usage-guidelines) note above.
 - Noto Sans and Press Start 2P: SIL Open Font License.
 - The FlintLauncher name and grass-block icon are original artwork for this project.
 - This project is not approved by or associated with Mojang Studios or Microsoft.

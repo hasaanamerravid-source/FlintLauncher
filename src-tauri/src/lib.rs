@@ -538,7 +538,11 @@ fn ensure_installer_profiles(game_dir: &Path) -> Result<(), String> {
         {
             return Ok(());
         }
-        let backup = game_dir.join("launcher_profiles.flint-backup.json");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        let backup = game_dir.join(format!("launcher_profiles.flint-backup-{}.json", stamp));
         fs::rename(&path, &backup)
             .map_err(|e| format!("Could not back up launcher_profiles.json: {}", e))?;
     }
@@ -626,17 +630,53 @@ fn safe_library_path(root: &Path, value: &str) -> Option<PathBuf> {
     safe_relative_path(value).map(|relative| root.join(relative))
 }
 
-/// Replace a completed download atomically where the OS supports it. Windows
-/// `rename` already replaces an existing file; only a platform that refuses
-/// needs the remove-then-rename fallback.
+/// Remote metadata sometimes contributes a plain file name (an asset index id
+/// or a Log4j config id). Reject anything that could act as a path component.
+fn safe_file_component(value: &str) -> Option<&str> {
+    if value.is_empty() || value == "." || value == ".." || value.contains(['/', '\\']) {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+/// Asset object names are SHA-1 hex digests. Anything else must never be
+/// joined into the asset store path.
+fn is_sha1_hex(value: &str) -> bool {
+    value.len() == 40 && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Replace a completed download atomically where the OS supports it. When the
+/// destination exists and the rename is refused (Windows file locks, read-only
+/// targets), move the old file aside first and restore it if the replacement
+/// fails, so a failed update never destroys the working copy.
 fn finish_download(temp: &Path, dest: &Path) -> Result<(), String> {
     match fs::rename(temp, dest) {
         Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            fs::remove_file(dest).map_err(|e| e.to_string())?;
-            fs::rename(temp, dest).map_err(|e| e.to_string())
+        Err(first) => {
+            if !dest.exists() {
+                return Err(first.to_string());
+            }
+            let backup = dest.with_file_name(format!(
+                "{}.flint-old",
+                dest.file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".to_string())
+            ));
+            let _ = fs::remove_file(&backup);
+            fs::rename(dest, &backup)
+                .map_err(|e| format!("Could not replace {}: {}", dest.display(), e))?;
+            match fs::rename(temp, dest) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                    Ok(())
+                }
+                Err(error) => {
+                    let _ = fs::rename(&backup, dest);
+                    Err(error.to_string())
+                }
+            }
         }
-        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -712,6 +752,7 @@ async fn set_game_dir(
     }))
     .map_err(|e| e.to_string())?;
     fs::write(&config, json).map_err(|e| format!("Could not save the folder choice: {}", e))?;
+    restrict_file_permissions(&config);
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -936,6 +977,10 @@ async fn install_loader_version(
     ) {
         return Err(format!("Unknown loader type: {}", loader_type));
     }
+    // The loader and its base game form one install scope, so a second install
+    // cannot share `.part` files with this one.
+    let state_ref = state.inner().clone();
+    let _install_guard = state_ref.try_begin_install()?;
 
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
@@ -983,7 +1028,7 @@ async fn install_loader_version(
             let raw_json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
 
             // Ensure base Minecraft is installed.
-            install_version(state.clone(), app.clone(), base_version.clone()).await?;
+            install_version_core(state.clone(), app.clone(), base_version.clone(), false).await?;
 
             // Download loader libraries. `download_file` verifies SHA-1/size
             // for cached files and re-downloads corrupt ones. Existing files
@@ -1089,7 +1134,7 @@ async fn install_loader_version(
 
             // The installer needs a complete base game and an official-format
             // launcher_profiles.json. A failed base install must stop here.
-            install_version(state, app.clone(), base_version.clone()).await?;
+            install_version_core(state.clone(), app.clone(), base_version.clone(), false).await?;
             ensure_installer_profiles(&game_dir)?;
 
             let installer_path = ver_dir.join("installer.jar");
@@ -1276,6 +1321,14 @@ async fn fetch_patch_notes(
                 if id.is_empty() {
                     continue;
                 }
+                // The id becomes part of a link; keep it to a URL-safe slug.
+                let id: String = id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+                    .collect();
+                if id.is_empty() {
+                    continue;
+                }
                 let image = entry
                     .get("image")
                     .and_then(|value| value.get("url"))
@@ -1332,7 +1385,7 @@ async fn fetch_patch_notes(
                 let _ = fs::create_dir_all(&cache_dir);
                 let tmp = cache_path.with_extension("json.tmp");
                 if fs::write(&tmp, json).is_ok() {
-                    let _ = fs::rename(&tmp, &cache_path);
+                    let _ = finish_download(&tmp, &cache_path);
                 }
             }
             Ok(notes)
@@ -1470,8 +1523,12 @@ fn is_version_fully_installed(game_dir: &Path, version_id: &str) -> bool {
     };
 
     // Loader versions inherit from a base version and have no jar of their own.
-    // Resolve inheritsFrom and verify the base jar instead.
-    let inherits = v.get("inheritsFrom").and_then(|s| s.as_str());
+    // Resolve inheritsFrom and verify the base jar instead. Only accept an id
+    // that is safe as a path component.
+    let inherits = v
+        .get("inheritsFrom")
+        .and_then(|s| s.as_str())
+        .filter(|base| valid_version_id(base));
     let jar_path = if let Some(base) = inherits {
         versions_dir(game_dir)
             .join(base)
@@ -1494,7 +1551,7 @@ fn is_version_fully_installed(game_dir: &Path, version_id: &str) -> bool {
         .and_then(|i| i.as_str())
         .map(|s| s.to_string())
         .or_else(|| {
-            if let Some(base) = inherits {
+            if let Some(base) = inherits.filter(|base| valid_version_id(base)) {
                 fs::read_to_string(
                     versions_dir(game_dir)
                         .join(base)
@@ -1565,6 +1622,9 @@ async fn is_version_installed(
     state: tauri::State<'_, Arc<AppState>>,
     version_id: String,
 ) -> Result<bool, String> {
+    if !valid_version_id(&version_id) {
+        return Ok(false);
+    }
     let game_dir = state.game_dir.read().await.clone();
     Ok(is_version_fully_installed(
         Path::new(&game_dir),
@@ -1609,6 +1669,9 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
     if !path.exists() {
         return Ok(Vec::new());
     }
+    // Older builds wrote this file with the default umask. Tighten it on read
+    // so stored refresh tokens are not world-readable.
+    restrict_file_permissions(&path);
     let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut profiles: Vec<Profile> = match serde_json::from_str(&text) {
         Ok(profiles) => profiles,
@@ -1618,7 +1681,9 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
                 .map(|duration| duration.as_secs())
                 .unwrap_or(0);
             let backup = path.with_file_name(format!("flint_accounts.corrupt-{}.json", stamp));
-            let _ = fs::copy(&path, &backup);
+            if fs::copy(&path, &backup).is_ok() {
+                restrict_file_permissions(&backup);
+            }
             return Err(format!(
                 "Could not read the accounts file ({}). A backup was saved to {}. Fix or remove the file, then restart.",
                 error,
@@ -1642,9 +1707,12 @@ async fn list_profiles(state: tauri::State<'_, Arc<AppState>>) -> Result<Vec<Pro
     if repaired {
         if let Ok(json) = serde_json::to_string_pretty(&profiles) {
             let tmp = path.with_extension("json.tmp");
-            if fs::write(&tmp, json).is_ok() && fs::rename(&tmp, &path).is_ok() {
-                let mut stored = state.profiles.write().await;
-                *stored = profiles.clone();
+            if fs::write(&tmp, json).is_ok() {
+                restrict_file_permissions(&tmp);
+                if finish_download(&tmp, &path).is_ok() {
+                    let mut stored = state.profiles.write().await;
+                    *stored = profiles.clone();
+                }
             }
         }
     }
@@ -1674,7 +1742,9 @@ async fn persist_profiles(state: Arc<AppState>, profiles: Vec<Profile>) -> Resul
                     .map(|duration| duration.as_secs())
                     .unwrap_or(0);
                 let backup = path.with_file_name(format!("flint_accounts.corrupt-{}.json", stamp));
-                let _ = fs::copy(&path, &backup);
+                if fs::copy(&path, &backup).is_ok() {
+                    restrict_file_permissions(&backup);
+                }
                 return Err(format!(
                     "The accounts file is unreadable; it was backed up to {}. Not overwriting it.",
                     backup.display()
@@ -1692,19 +1762,23 @@ async fn persist_profiles(state: Arc<AppState>, profiles: Vec<Profile>) -> Resul
     // Atomic write: temp file then rename.
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    if dest_rename(&tmp, &path).is_err() {
-        // Windows refuses rename onto an existing file; replace + rename.
-        let _ = fs::remove_file(&path);
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    }
+    restrict_file_permissions(&tmp);
+    finish_download(&tmp, &path)?;
     let mut p = state.profiles.write().await;
     *p = profiles;
     Ok(())
 }
 
-fn dest_rename(from: &Path, to: &Path) -> Result<(), String> {
-    fs::rename(from, to).map_err(|e| e.to_string())
+/// Accounts contain Microsoft/Ely.by refresh tokens, so keep the file private
+/// to the current user. Windows relies on the per-user profile ACL instead.
+#[cfg(unix)]
+fn restrict_file_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
 }
+
+#[cfg(not(unix))]
+fn restrict_file_permissions(_path: &Path) {}
 
 #[tauri::command(rename_all = "snake_case")]
 async fn create_offline_profile(
@@ -1808,10 +1882,16 @@ async fn launch_game(
     }
     let game_dir: String = {
         let dir = state.game_dir.read().await;
-        request
-            .game_dir
-            .clone()
-            .unwrap_or_else(|| dir.to_string_lossy().to_string())
+        // The configured folder is the only folder the launcher may write to.
+        // The frontend echoes it back, but never trust that blindly.
+        if let Some(requested) = request.game_dir.as_deref() {
+            if Path::new(requested) != dir.as_path() {
+                return Err(
+                    "The launch folder does not match the configured game folder.".to_string(),
+                );
+            }
+        }
+        dir.to_string_lossy().to_string()
     };
     let game_dir_path = PathBuf::from(&game_dir);
     let version_dir = versions_dir(&game_dir_path).join(&request.version_id);
@@ -2127,10 +2207,12 @@ async fn launch_game(
     if let Some(logging) = &detail.logging {
         if let Some(client) = &logging.client {
             if let Some(arg) = &client.argument {
-                if let Some(file) = &client.file {
-                    let log_path = assets_dir(&game_dir_path)
-                        .join("log_configs")
-                        .join(&file.id);
+                if let Some(log_id) = client
+                    .file
+                    .as_ref()
+                    .and_then(|file| safe_file_component(&file.id))
+                {
+                    let log_path = assets_dir(&game_dir_path).join("log_configs").join(log_id);
                     args.push(arg.replace("${path}", &log_path.to_string_lossy()));
                 }
             }
@@ -2239,6 +2321,10 @@ async fn launch_game(
     #[cfg(not(target_os = "windows"))]
     let use_argfile = false;
 
+    // Set when an @argfile containing the access token was written; removed
+    // after the game exits (or immediately if Java cannot start).
+    let mut argfile_to_clean: Option<PathBuf> = None;
+
     let mut command = hidden_command(java_binary());
     emit_game_log(
         &app,
@@ -2266,6 +2352,10 @@ async fn launch_game(
                 e
             )
         })?;
+        // The argfile contains the session access token: keep it private and
+        // delete it as soon as the game process exits.
+        restrict_file_permissions(&argfile);
+        argfile_to_clean = Some(argfile.clone());
         command.arg(format!("@{}", argfile.display()));
     } else {
         command.args(&args);
@@ -2280,12 +2370,18 @@ async fn launch_game(
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
     }
-    let mut child = command.spawn().map_err(|e| {
-        format!(
-            "Could not start Java ({}). Install Java {} or newer and make sure `java` is on your PATH.",
-            e, required_java
-        )
-    })?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            if let Some(argfile) = &argfile_to_clean {
+                let _ = fs::remove_file(argfile);
+            }
+            return Err(format!(
+                "Could not start Java ({}). Install Java {} or newer and make sure `java` is on your PATH.",
+                e, required_java
+            ));
+        }
+    };
 
     let pid = child.id();
     if let Some(stdout) = child.stdout.take() {
@@ -2335,8 +2431,12 @@ async fn launch_game(
     let state_for_thread = state.inner().clone();
     let app_for_thread = app.clone();
     let version_for_thread = request.version_id.clone();
+    let argfile_for_thread = argfile_to_clean.take();
     std::thread::spawn(move || {
         let status = child.wait();
+        if let Some(argfile) = &argfile_for_thread {
+            let _ = fs::remove_file(argfile);
+        }
         if let Ok(mut slot) = state_for_thread.game.lock() {
             if slot.as_ref().is_some_and(|handle| handle.pid == pid) {
                 *slot = None;
@@ -2911,6 +3011,13 @@ fn resolve_version_detail_inner(
         }
         return Ok(detail);
     };
+    // `inheritsFrom` is remote metadata and becomes a path component.
+    if !valid_version_id(&base_id) {
+        return Err(format!(
+            "Version {} declares an invalid parent version.",
+            version_id
+        ));
+    }
 
     let base = resolve_version_detail_inner(game_dir, &base_id, visited)?;
     visited.remove(version_id);
@@ -3047,14 +3154,29 @@ async fn system_memory() -> Result<u64, String> {
 async fn check_java_installed(
     state: tauri::State<'_, Arc<AppState>>,
     version_id: Option<String>,
+    force: Option<bool>,
 ) -> Result<JavaStatus, String> {
+    if version_id
+        .as_deref()
+        .is_some_and(|id| !valid_version_id(id))
+    {
+        return Err("Invalid version id.".to_string());
+    }
     let game_dir = state.game_dir.read().await.clone();
+    let force = force.unwrap_or(false);
     let (required, detected) = tauri::async_runtime::spawn_blocking(move || {
         let required = match version_id {
             Some(id) => required_java_major(&game_dir, &id),
             None => DEFAULT_JAVA_MAJOR,
         };
-        (required, detect_java_major())
+        // “Check again” is an explicit user action: skip the 30s cache so a
+        // just-installed Java runtime is detected immediately.
+        let detected = if force {
+            detect_java_major_uncached()
+        } else {
+            detect_java_major()
+        };
+        (required, detected)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -3866,13 +3988,23 @@ async fn install_version_inner(
     version_id: String,
     force_repair: bool,
 ) -> Result<String, String> {
+    // A new install starts with a clean pause/stop state. Nested installs
+    // (a loader installing its base game) share the outer scope through
+    // install_version_core instead of taking a second guard.
+    let state_ref = state.inner().clone();
+    let _install_guard = state_ref.try_begin_install()?;
+    install_version_core(state, app, version_id, force_repair).await
+}
+
+async fn install_version_core(
+    state: tauri::State<'_, Arc<AppState>>,
+    app: tauri::AppHandle,
+    version_id: String,
+    force_repair: bool,
+) -> Result<String, String> {
     let game_dir = state.game_dir.read().await.clone();
     let http = state.http.clone();
     let download = state.download.clone();
-    // A new install starts with a clean pause/stop state. Nested installs
-    // (a loader installing its base game) share the outer scope.
-    let state_ref = state.inner().clone();
-    let _install_guard = state_ref.try_begin_install()?;
 
     if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
@@ -3962,7 +4094,9 @@ async fn install_version_inner(
         .asset_index
         .as_ref()
         .ok_or_else(|| "This version does not include an asset index.".to_string())?;
-    let idx_path = idx_dir.join(format!("{}.json", asset_index.id));
+    let asset_index_id = safe_file_component(&asset_index.id)
+        .ok_or_else(|| "Invalid asset index id.".to_string())?;
+    let idx_path = idx_dir.join(format!("{}.json", asset_index_id));
     emit_install(&app, "assets", "Downloading asset index…".to_string(), 0, 1);
     download_file(
         &http,
@@ -3979,22 +4113,24 @@ async fn install_version_inner(
     if let Some(logging) = &detail.logging {
         if let Some(client) = &logging.client {
             if let Some(file) = &client.file {
-                let log_dir = assets_dir(&game_dir).join("log_configs");
-                fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
-                let log_path = log_dir.join(&file.id);
-                // We pass -Dlog4j.configurationFile at launch, so a failed
-                // download must not be ignored. `download_file` verifies an
-                // existing copy by SHA-1/size and re-downloads when corrupt.
-                download_file(
-                    &http,
-                    &file.url,
-                    &log_path,
-                    Some(file.size),
-                    Some(&file.sha1),
-                    None,
-                    Some(&download),
-                )
-                .await?;
+                if let Some(log_id) = safe_file_component(&file.id) {
+                    let log_dir = assets_dir(&game_dir).join("log_configs");
+                    fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+                    let log_path = log_dir.join(log_id);
+                    // We pass -Dlog4j.configurationFile at launch, so a failed
+                    // download must not be ignored. `download_file` verifies an
+                    // existing copy by SHA-1/size and re-downloads when corrupt.
+                    download_file(
+                        &http,
+                        &file.url,
+                        &log_path,
+                        Some(file.size),
+                        Some(&file.sha1),
+                        None,
+                        Some(&download),
+                    )
+                    .await?;
+                }
             }
         }
     }
@@ -4016,10 +4152,14 @@ async fn install_version_inner(
         let Some(hash) = object.get("hash").and_then(|value| value.as_str()) else {
             continue;
         };
+        // The hash becomes a folder and file name: only accept real digests.
+        if !is_sha1_hex(hash) {
+            continue;
+        }
         if !seen_assets.insert(hash.to_string()) {
             continue;
         }
-        let prefix = hash.get(..2).unwrap_or(hash).to_string();
+        let prefix = hash[..2].to_string();
         let size = object
             .get("size")
             .and_then(|value| value.as_u64())
@@ -4034,21 +4174,21 @@ async fn install_version_inner(
         .iter()
         .filter(|lib| library_applies(lib))
         .collect();
-    let mut total: u64 = asset_index.size + client.size;
+    let mut total: u64 = asset_index.size.saturating_add(client.size);
     for lib in &libraries {
         if let Some(artifact) = lib
             .downloads
             .as_ref()
             .and_then(|downloads| downloads.artifact.as_ref())
         {
-            total += artifact.size;
+            total = total.saturating_add(artifact.size);
         }
         if let Some(native) = old_native_classifier(lib) {
-            total += native.size;
+            total = total.saturating_add(native.size);
         }
     }
     for (_hash, _prefix, size) in &asset_objects {
-        total += *size;
+        total = total.saturating_add(*size);
     }
     let mut done: u64 = asset_index.size;
 
@@ -4259,12 +4399,18 @@ async fn install_version_inner(
             let Some(hash) = object.get("hash").and_then(|value| value.as_str()) else {
                 continue;
             };
-            let prefix = hash.get(..2).unwrap_or(hash);
+            if !is_sha1_hex(hash) {
+                continue;
+            }
+            let prefix = &hash[..2];
             let source = obj_root.join(prefix).join(hash);
             if !source.exists() {
                 continue;
             }
-            let destination = virtual_dir.join(object_name);
+            let Some(relative) = safe_relative_path(object_name) else {
+                continue;
+            };
+            let destination = virtual_dir.join(relative);
             if destination.exists() {
                 continue;
             }
@@ -4285,7 +4431,7 @@ async fn install_version_inner(
     // JSON that still counts as installed.
     let json_tmp = ver_dir.join(format!("{}.json.tmp", version_id));
     fs::write(&json_tmp, &raw_json).map_err(|e| e.to_string())?;
-    fs::rename(&json_tmp, ver_dir.join(format!("{}.json", version_id)))
+    finish_download(&json_tmp, &ver_dir.join(format!("{}.json", version_id)))
         .map_err(|e| e.to_string())?;
 
     emit_install(
@@ -4360,6 +4506,7 @@ async fn cancel_install(state: tauri::State<'_, Arc<AppState>>) -> Result<(), St
 async fn uninstall_version(
     state: tauri::State<'_, Arc<AppState>>,
     version_id: String,
+    delete_instance: Option<bool>,
 ) -> Result<(), String> {
     if !valid_version_id(&version_id) {
         return Err("Invalid version id.".to_string());
@@ -4381,6 +4528,21 @@ async fn uninstall_version(
     if dir.exists() {
         fs::remove_dir_all(&dir)
             .map_err(|e| format!("Could not remove {}: {}", dir.display(), e))?;
+    }
+    // Worlds, mods and configs live in the per-version instance folder. They
+    // are only deleted when the player explicitly asked for it in the
+    // confirmation dialog; otherwise they survive a reinstall.
+    if delete_instance.unwrap_or(false) {
+        let instance = instance_dir_for(&game_dir, &version_id);
+        if instance.exists() {
+            fs::remove_dir_all(&instance).map_err(|e| {
+                format!(
+                    "The version was removed, but {} could not be deleted: {}",
+                    instance.display(),
+                    e
+                )
+            })?;
+        }
     }
     Ok(())
 }
@@ -4902,7 +5064,7 @@ fn write_registry(dir: &Path, registry: &ModRegistry) {
     if let Ok(json) = serde_json::to_string_pretty(registry) {
         let tmp = registry_path(dir).with_extension("json.tmp");
         if fs::write(&tmp, json).is_ok() {
-            let _ = fs::rename(&tmp, registry_path(dir));
+            let _ = finish_download(&tmp, &registry_path(dir));
         }
     }
 }
@@ -5175,11 +5337,15 @@ async fn install_mod_file(
 
     // Hidden staging name: list_mods_dir ignores files that are not `.jar`
     // or `.jar.disabled`, so a half-finished download never shows up as a mod.
-    let staging = dir.join(format!(
-        ".flint-{}-{}",
-        version.id.chars().take(24).collect::<String>(),
-        filename
-    ));
+    // The version id comes from the Modrinth API, but it still must not be able
+    // to inject path separators into the staging name.
+    let staging_id: String = version
+        .id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        .take(24)
+        .collect();
+    let staging = dir.join(format!(".flint-{}-{}", staging_id, filename));
 
     download_file(
         http,
@@ -6114,11 +6280,11 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        Library, VersionDetail, classifier_arch_allowed_for, compare_versions,
+        Library, VersionDetail, classifier_arch_allowed_for, compare_versions, is_sha1_hex,
         is_version_fully_installed, java_major_version, json_rule_matches, library_applies_for,
         library_identity, maven_path, mod_version_from_json, native_category,
-        native_classifier_allowed_for, neoforge_prefix, offline_uuid_for, safe_relative_path,
-        valid_version_id,
+        native_classifier_allowed_for, neoforge_prefix, offline_uuid_for, resolve_version_detail,
+        safe_file_component, safe_relative_path, valid_version_id,
     };
     use serde_json::json;
     use std::fs;
@@ -6273,6 +6439,30 @@ mod tests {
         assert!(maven_path(&library("net.fabricmc:fabric-loader:../../evil")).is_none());
         assert!(safe_relative_path("../outside").is_none());
         assert!(safe_relative_path("/absolute").is_none());
+    }
+
+    #[test]
+    fn remote_file_names_and_asset_hashes_are_validated() {
+        assert_eq!(safe_file_component("26"), Some("26"));
+        assert_eq!(
+            safe_file_component("log4j2-xml.xml"),
+            Some("log4j2-xml.xml")
+        );
+        assert!(safe_file_component("../26").is_none());
+        assert!(safe_file_component("a/b").is_none());
+        assert!(safe_file_component("a\\b").is_none());
+        assert!(safe_file_component("..").is_none());
+        assert!(is_sha1_hex("0123456789abcdef0123456789abcdef01234567"));
+        assert!(!is_sha1_hex("../../0123456789abcdef0123456789abcdef01"));
+        assert!(!is_sha1_hex("not-a-hash"));
+    }
+
+    #[test]
+    fn rejects_parent_traversal_in_inherited_metadata() {
+        let game_dir = temp_game_dir("inherit-traversal");
+        write_version(&game_dir, "26.3", Some("../outside"), Some("26"), true);
+        assert!(resolve_version_detail(&game_dir, "26.3").is_err());
+        fs::remove_dir_all(&game_dir).ok();
     }
 
     #[test]

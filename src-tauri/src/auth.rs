@@ -424,7 +424,15 @@ async fn microsoft_account_from_msa(
 fn trimmed(body: &str) -> String {
     let body = body.trim();
     if body.len() > 300 {
-        format!("{}…", &body[..300])
+        // Never slice inside a multi-byte UTF-8 character: server errors can
+        // contain non-ASCII text and a byte-index panic would abort the login.
+        let end = body
+            .char_indices()
+            .map(|(index, _)| index)
+            .take_while(|index| *index <= 300)
+            .last()
+            .unwrap_or(0);
+        format!("{}…", &body[..end])
     } else {
         body.to_string()
     }
@@ -746,6 +754,21 @@ pub struct SkinInfo {
     pub model: String,
 }
 
+/// Percent-encode one URL path segment (player names are normally plain
+/// ASCII, but never let a name inject `/`, `?`, or `#` into a request path).
+fn encode_path_segment(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", byte)),
+        }
+    }
+    out
+}
+
 /// Current skin + cape for an Ely.by player.
 ///
 /// The skin server reports texture URLs over plain `http://`, which the
@@ -757,7 +780,8 @@ pub async fn elyby_skin_info(client: &reqwest::Client, name: &str) -> Result<Ski
     if name.is_empty() {
         return Err("No profile name.".to_string());
     }
-    let url = format!("{}/textures/{}", ELYBY_SKINS_SERVER, name);
+    let encoded_name = encode_path_segment(name);
+    let url = format!("{}/textures/{}", ELYBY_SKINS_SERVER, encoded_name);
     let (value, reachable): (Option<Value>, bool) = match client.get(&url).send().await {
         Ok(response) if response.status().is_success() => {
             (response.json::<Value>().await.ok(), true)
@@ -774,7 +798,7 @@ pub async fn elyby_skin_info(client: &reqwest::Client, name: &str) -> Result<Ski
         // reasonable guess, still forced to HTTPS.
         skin_url = Some(secure_url(format!(
             "{}/skins/{}.png",
-            ELYBY_SKINS_SERVER, name
+            ELYBY_SKINS_SERVER, encoded_name
         )));
     }
     let model = skin_obj

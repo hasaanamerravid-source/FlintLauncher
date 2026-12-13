@@ -27,6 +27,7 @@ import {
 } from "../store";
 import type { McVersion } from "../types";
 import Modal from "./Modal";
+import ToggleSwitch from "./ToggleSwitch";
 import { Folder, Plus, Refresh, Trash } from "./Icons";
 import grassIcon from "../assets/images/icon-grass.png";
 
@@ -72,6 +73,7 @@ function InstallationsTab() {
   const [loaderVersion, setLoaderVersion] = createSignal("");
   const [loadingLoaders, setLoadingLoaders] = createSignal(false);
   const [confirmUninstall, setConfirmUninstall] = createSignal<McVersion | null>(null);
+  const [deleteInstanceData, setDeleteInstanceData] = createSignal(false);
   const [confirmRepair, setConfirmRepair] = createSignal<McVersion | null>(null);
   const [latestRelease, setLatestRelease] = createSignal(
     KNOWN_VERSIONS.find((version) => version.type === "release")?.id ?? "26.3",
@@ -348,7 +350,10 @@ function InstallationsTab() {
                             : "Uninstall this version"
                         }
                         disabled={gameRunning()?.version_id === version.id}
-                        onClick={() => setConfirmUninstall(version)}
+                        onClick={() => {
+                          setDeleteInstanceData(false);
+                          setConfirmUninstall(version);
+                        }}
                       >
                         <Trash size={16} />
                       </button>
@@ -588,9 +593,21 @@ function InstallationsTab() {
             onClose={() => setConfirmUninstall(null)}
           >
             <p class="install-state-text">
-              The version folder will be deleted. Shared libraries, assets, worlds, and other
-              installed versions are not touched.
+              The version folder will be deleted. Shared libraries, assets, and other installed
+              versions are not touched. Worlds, mods and configs are kept unless you delete the
+              instance data below.
             </p>
+            <div class="settings-inline settings-inline--between">
+              <div class="status-copy">
+                <strong>Delete instance data</strong>
+                <span>Worlds, mods, configs, screenshots and logs for this version.</span>
+              </div>
+              <ToggleSwitch
+                checked={deleteInstanceData()}
+                onChange={setDeleteInstanceData}
+                label="Delete instance data"
+              />
+            </div>
             <div class="modal-actions">
               <button
                 type="button"
@@ -604,8 +621,9 @@ function InstallationsTab() {
                 class="btn btn--danger"
                 onClick={() => {
                   const id = version().id;
+                  const wipe = deleteInstanceData();
                   setConfirmUninstall(null);
-                  void uninstallVersion(id);
+                  void uninstallVersion(id, wipe);
                 }}
               >
                 <Trash size={15} />

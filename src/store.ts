@@ -44,14 +44,19 @@ import grandHallWallpaper from "./assets/images/wallpaper-grand-hall.jpg";
 import coldSulfurCubesWallpaper from "./assets/images/wallpaper-cold-sulfur-cubes.jpg";
 import deepFreezeNameRevealWallpaper from "./assets/images/wallpaper-deep-freeze-name-reveal.jpg";
 import deepFreezePromoWallpaper from "./assets/images/wallpaper-deep-freeze-promo.jpg";
-import flintAuroraWallpaper from "./assets/images/wallpaper-flint-aurora.svg";
-import flintCherryDuskWallpaper from "./assets/images/wallpaper-flint-cherry-dusk.svg";
-import flintNetherEmberWallpaper from "./assets/images/wallpaper-flint-nether-ember.svg";
-import flintEndVoidWallpaper from "./assets/images/wallpaper-flint-end-void.svg";
-import flintCopperValleyWallpaper from "./assets/images/wallpaper-flint-copper-valley.svg";
-import flintMidnightForestWallpaper from "./assets/images/wallpaper-flint-midnight-forest.svg";
+import trailsAndTalesWallpaper from "./assets/images/wallpaper-trails-and-tales.jpg";
+import netherUpdateWallpaper from "./assets/images/wallpaper-nether-update.jpg";
+import cavesAndCliffsWallpaper from "./assets/images/wallpaper-caves-and-cliffs.jpg";
+import wildUpdateWallpaper from "./assets/images/wallpaper-wild-update.jpg";
+import mountsOfMayhemWallpaper from "./assets/images/wallpaper-mounts-of-mayhem.jpg";
+import bundlesOfBraveryWallpaper from "./assets/images/wallpaper-bundles-of-bravery.jpg";
+import chaseTheSkiesSkyWallpaper from "./assets/images/wallpaper-chase-the-skies-sky.jpg";
+import trialSpawnerWallpaper from "./assets/images/wallpaper-trial-spawner.jpg";
+import miningSunsetWallpaper from "./assets/images/wallpaper-mining-sunset.jpg";
+import paleGardenWallpaper from "./assets/images/wallpaper-pale-garden.jpg";
+import wildernessBoundWallpaper from "./assets/images/wallpaper-wilderness-bound.jpg";
 
-export const APP_VERSION = "1.1.8";
+export const APP_VERSION = "1.1.9";
 export const GITHUB_URL = "https://github.com/hasaanamerravid-source/FlintLauncher";
 export const WEBSITE_URL = "https://www.minecraft.net/en-us";
 
@@ -152,6 +157,7 @@ interface FlintSettings {
   resolutionHeight: number;
   wallpaper: string;
   wallpaperSlideshow: boolean;
+  wallpaperRandomOnStart: boolean;
   wallpaperDim: number;
   wallpaperBlur: number;
   compactMode: boolean;
@@ -191,12 +197,17 @@ export const WALLPAPERS: Wallpaper[] = [
   { id: "cold-sulfur-cubes", name: "Cold Sulfur Cubes", src: coldSulfurCubesWallpaper },
   { id: "deep-freeze-name-reveal", name: "Deep Freeze Name Reveal", src: deepFreezeNameRevealWallpaper },
   { id: "deep-freeze-promo", name: "Deep Freeze Promo", src: deepFreezePromoWallpaper },
-  { id: "flint-aurora", name: "Flint Aurora", src: flintAuroraWallpaper },
-  { id: "flint-cherry-dusk", name: "Cherry Dusk", src: flintCherryDuskWallpaper },
-  { id: "flint-nether-ember", name: "Nether Ember", src: flintNetherEmberWallpaper },
-  { id: "flint-end-void", name: "End Void", src: flintEndVoidWallpaper },
-  { id: "flint-copper-valley", name: "Copper Valley", src: flintCopperValleyWallpaper },
-  { id: "flint-midnight-forest", name: "Midnight Forest", src: flintMidnightForestWallpaper }
+  { id: "trails-and-tales", name: "Trails & Tales", src: trailsAndTalesWallpaper },
+  { id: "nether-update", name: "Nether Update", src: netherUpdateWallpaper },
+  { id: "caves-and-cliffs", name: "Caves & Cliffs", src: cavesAndCliffsWallpaper },
+  { id: "wild-update", name: "The Wild Update", src: wildUpdateWallpaper },
+  { id: "mounts-of-mayhem", name: "Mounts of Mayhem", src: mountsOfMayhemWallpaper },
+  { id: "bundles-of-bravery", name: "Bundles of Bravery", src: bundlesOfBraveryWallpaper },
+  { id: "chase-the-skies-sky", name: "Chase the Skies Sunset", src: chaseTheSkiesSkyWallpaper },
+  { id: "trial-spawner", name: "Tricky Trials", src: trialSpawnerWallpaper },
+  { id: "mining-sunset", name: "Mining in the Sunset", src: miningSunsetWallpaper },
+  { id: "pale-garden", name: "Pale Garden", src: paleGardenWallpaper },
+  { id: "wilderness-bound", name: "Wilderness Bound", src: wildernessBoundWallpaper }
 ];
 
 function loadSettings(): FlintSettings {
@@ -256,6 +267,7 @@ function defaultSettings(): FlintSettings {
     resolutionHeight: 720,
     wallpaper: "classic",
     wallpaperSlideshow: false,
+    wallpaperRandomOnStart: false,
     wallpaperDim: 0,
     wallpaperBlur: 0,
     compactMode: false,
@@ -279,9 +291,17 @@ export const [resolutionWidth, setResolutionWidthSignal] = createSignal(
 export const [resolutionHeight, setResolutionHeightSignal] = createSignal(
   initialSettings.resolutionHeight,
 );
-export const [wallpaper, setWallpaperSignal] = createSignal(initialSettings.wallpaper);
+export const [wallpaper, setWallpaperSignal] = createSignal(
+  // A fresh random background on every app start, when enabled.
+  initialSettings.wallpaperRandomOnStart
+    ? randomWallpaperId(initialSettings.wallpaper)
+    : initialSettings.wallpaper,
+);
 export const [wallpaperSlideshow, setWallpaperSlideshowSignal] = createSignal(
   initialSettings.wallpaperSlideshow ?? false,
+);
+export const [wallpaperRandomOnStart, setWallpaperRandomOnStartSignal] = createSignal(
+  initialSettings.wallpaperRandomOnStart ?? false,
 );
 export const [wallpaperDim, setWallpaperDimSignal] = createSignal(initialSettings.wallpaperDim ?? 0);
 export const [wallpaperBlur, setWallpaperBlurSignal] = createSignal(initialSettings.wallpaperBlur ?? 0);
@@ -301,6 +321,7 @@ function persistSettings() {
     resolutionHeight: resolutionHeight(),
     wallpaper: wallpaper(),
     wallpaperSlideshow: wallpaperSlideshow(),
+    wallpaperRandomOnStart: wallpaperRandomOnStart(),
     wallpaperDim: wallpaperDim(),
     wallpaperBlur: wallpaperBlur(),
     compactMode: compactMode(),
@@ -369,6 +390,11 @@ export function updateWallpaperSlideshow(value: boolean) {
   persistSettings();
 }
 
+export function updateWallpaperRandomOnStart(value: boolean) {
+  setWallpaperRandomOnStartSignal(value);
+  persistSettings();
+}
+
 export function updateWallpaperDim(value: number) {
   if (!Number.isFinite(value)) return;
   setWallpaperDimSignal(Math.max(0, Math.min(80, Math.round(value))));
@@ -395,14 +421,19 @@ export function wallpaperSrc(): string {
   return (WALLPAPERS.find((item) => item.id === wallpaper()) ?? WALLPAPERS[0]).src;
 }
 
+/** Pick a random wallpaper, preferring one other than `exclude`. */
+function randomWallpaperId(exclude?: string): string {
+  const pool = WALLPAPERS.filter((item) => item.id !== exclude);
+  const list = pool.length > 0 ? pool : WALLPAPERS;
+  return list[Math.floor(Math.random() * list.length)]?.id ?? WALLPAPERS[0].id;
+}
+
 /** Pick a wallpaper other than the current one. Used by the Play page and the
  * Settings “Surprise me” action. */
 export function shuffleWallpaper() {
-  const pool = WALLPAPERS.filter((item) => item.id !== wallpaper());
-  const list = pool.length > 0 ? pool : WALLPAPERS;
-  const pick = list[Math.floor(Math.random() * list.length)];
-  if (pick) updateWallpaper(pick.id);
-  return pick?.id ?? wallpaper();
+  const id = randomWallpaperId(wallpaper());
+  updateWallpaper(id);
+  return id;
 }
 
 export interface JavaStatus {
@@ -989,11 +1020,12 @@ export async function setGameDirectory(dir: string) {
   }
 }
 
-export async function checkJava(versionId?: string) {
+export async function checkJava(versionId?: string, force = false) {
   const token = ++javaCheckToken;
   try {
     const status = await invoke<JavaStatus>("check_java_installed", {
       version_id: versionId ?? selectedVersion(),
+      force,
     });
     // Ignore a stale reply if the user changed versions while it was running.
     if (token === javaCheckToken) {
@@ -1024,10 +1056,9 @@ export async function reloadProfiles() {
     setIsAuthenticated(Boolean(active));
     return ps;
   } catch (e) {
-    // Do not wipe the account list on a read error; surface it.
+    // Keep the account list that is already on screen: a transient read error
+    // must not make every account disappear.
     setError(String(e));
-    setProfiles([]);
-    setProfile(null);
     return [];
   }
 }
@@ -1066,13 +1097,15 @@ export async function setActiveProfile(id: string) {
 
 export async function deleteProfile(id: string) {
   try {
+    const removed = profiles().find((p) => p.id === id);
+    const kind = accountKind(removed).toLowerCase();
     let next = profiles().filter((p) => p.id !== id);
     if (next.length > 0 && !next.some((p) => p.default)) {
       next = next.map((p, index) => ({ ...p, default: index === 0 }));
     }
     await invoke("save_profiles", { profiles: next });
     await reloadProfiles();
-    showToast("Offline account removed.", "success");
+    showToast(`${kind === "ely.by" ? "Ely.by" : kind === "microsoft" ? "Microsoft" : "Offline"} account removed.`, "success");
   } catch (e) {
     setError(String(e));
   }
@@ -1584,13 +1617,22 @@ export async function saveConsoleLog(content: string): Promise<string | null> {
   }
 }
 
-export async function uninstallVersion(versionId: string) {
+export async function uninstallVersion(versionId: string, deleteInstance = false) {
   try {
-    await invoke("uninstall_version", { version_id: versionId });
+    await invoke("uninstall_version", {
+      version_id: versionId,
+      delete_instance: deleteInstance,
+    });
     await refreshInstalledVersions();
-    showToast(`Minecraft ${versionId} was removed.`, "success");
+    showToast(
+      deleteInstance
+        ? `Minecraft ${versionId} and its instance data were removed.`
+        : `Minecraft ${versionId} was removed. Its worlds and mods were kept.`,
+      "success",
+    );
   } catch (e) {
     setError(String(e));
+    showToast(`Could not remove ${versionId}: ${e}`, "error");
   }
 }
 
@@ -1611,10 +1653,21 @@ export async function repairVersion(versionId: string) {
 // ---------------------------------------------------------------------------
 
 export async function openExternal(url: string) {
+  // Only hand real web/mail links to the OS. This also keeps `javascript:`
+  // and other executable schemes coming from remote content (such as the
+  // patch-note feed) from ever reaching the opener.
+  let safe: string;
   try {
-    await openUrl(url);
+    const parsed = new URL(url);
+    if (!["https:", "http:", "mailto:"].includes(parsed.protocol)) return;
+    safe = parsed.toString();
   } catch {
-    globalThis.open?.(url, "_blank");
+    return;
+  }
+  try {
+    await openUrl(safe);
+  } catch {
+    showToast("Could not open that link.", "error");
   }
 }
 

@@ -5,40 +5,36 @@ import logo from "../assets/logo.png";
 
 const CHANGES = [
   {
-    title: "A real player, not a floating texture",
-    text: "The Skins page now draws a complete 2D front view of your character — head, body, arms and legs — with the hat and jacket layers composited on top. Account rows, the sidebar and Settings show a clean cropped player head instead of the raw skin file.",
+    title: "Eleven more official wallpapers",
+    text: "Trails & Tales, Nether Update, Caves & Cliffs, The Wild Update, Mounts of Mayhem, Bundles of Bravery, Chase the Skies Sunset, Tricky Trials, Mining in the Sunset, Pale Garden, and Wilderness Bound join the gallery. That is 37 sharp Play-page backgrounds, all official Mojang artwork; the six hand-drawn Flint scenes are gone.",
   },
   {
-    title: "Calmer account setup",
-    text: "Adding an account no longer stacks three forms at once. Pick Offline, Ely.by or Microsoft first, then only that sign-in form appears, with one-tap way back. The account list, active checkmark and delete confirmation stay where they were.",
+    title: "Find a wallpaper in seconds",
+    text: "The Appearance picker now has a search field, a live “N of M” count, and a clear empty state, so a 37-image gallery stays easy to browse.",
   },
   {
-    title: "Progress you can see",
-    text: "Game installs already had byte progress; mod installs and updates now show a small task bar with the current file and percentage, and launcher self-updates show a download bar before the restart.",
+    title: "A fresh background every launch",
+    text: "Turn on “Random wallpaper on startup” and the launcher picks a different background each time it opens. The slideshow option is still there for rotating while the launcher runs.",
   },
   {
-    title: "Terminal overhaul",
-    text: "The console is now a proper terminal: search, level and source filters, line tags, warning/error colouring, match highlighting, and a No noise switch that hides Log4j and XML config chatter by default. The per-launch Log4j banner is gone entirely.",
+    title: "Chunky sliders are back",
+    text: "The memory and wallpaper sliders return to the beveled square Minecraft-style track and thumb. The RAM slider's accent fill is also visible again instead of sitting under the native track.",
   },
   {
-    title: "More ways to make it yours",
-    text: "New Appearance controls add wallpaper dimming, wallpaper blur, and a compact density mode, alongside the existing accent colour, motion, slideshow and wallpaper picker.",
+    title: "Uninstall on your terms",
+    text: "Removing a version can now also delete its instance data (worlds, mods, configs, screenshots, logs) with one explicit switch. It stays off by default, so a reinstall keeps your worlds.",
   },
   {
-    title: "Skin geometry fixed",
-    text: "The old preview placed body parts on the wrong coordinates. The new renderer lays out limbs from the real 16 × 32 front-view model, supports classic and slim arms, and detects legacy 64 × 32 skins so their mirrored limbs are used correctly.",
+    title: "Hardened where it matters",
+    text: "Account and config files are private to your user on Unix. File names, asset hashes and inherited version ids from remote metadata are validated before touching disk. Mod scans cap per-entry reads against zip bombs, staging names are sanitized, and external links are limited to http(s) and mailto.",
   },
   {
-    title: "Smaller design fixes",
-    text: "Account avatars are consistent everywhere, the wallpaper art no longer clips at the edges when a filter is applied, and install/update indicators share one visual language.",
+    title: "Small fixes",
+    text: "A transient accounts-file read error no longer clears the account list, the delete-account toast names the right account type, and a sign-in error containing non-ASCII text can no longer panic the launcher.",
   },
   {
-    title: "Everything from 1.1.7 stays",
-    text: "Modrinth-style mod browsing, dependency installs, update-all, the STOP button, six original wallpapers, verified downloads, per-version instances and signed self-updates are all unchanged.",
-  },
-  {
-    title: "Version 1.1.8",
-    text: "A design and polish release focused on skins, account setup, progress and the terminal.",
+    title: "Version 1.1.9",
+    text: "A wallpaper, polish, and hardening release.",
   },
 ];
 

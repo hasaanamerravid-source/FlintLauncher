@@ -160,7 +160,7 @@ pub fn scan_mod_jar(path: &std::path::Path) -> ModSafetyReport {
 
     let mut has_manifest = false;
     for index in 0..archive.len() {
-        let Ok(mut entry) = archive.by_index(index) else {
+        let Ok(entry) = archive.by_index(index) else {
             continue;
         };
         let entry_name_raw = entry.name().to_string();
@@ -241,11 +241,13 @@ pub fn scan_mod_jar(path: &std::path::Path) -> ModSafetyReport {
         }
 
         // Inspect text-like + class bytes for markers. Class files are just
-        // byte scans; no code is loaded or run.
+        // byte scans; no code is loaded or run. Cap the read: an entry can
+        // claim a small size and still decompress to a zip bomb.
         let size = entry.size();
         if size <= 4_000_000 {
             let mut bytes = Vec::with_capacity(size.min(4_000_000) as usize);
-            if entry.read_to_end(&mut bytes).is_ok() {
+            let mut limited = entry.take(4_000_000);
+            if limited.read_to_end(&mut bytes).is_ok() {
                 let lowered = String::from_utf8_lossy(&bytes).to_lowercase();
                 if let Some(marker) = contains_any(&lowered, BLOCKED_CONTENT_MARKERS) {
                     report.blocked.push(format!(

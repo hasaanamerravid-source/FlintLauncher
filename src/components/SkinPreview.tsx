@@ -106,7 +106,13 @@ function skinLayers(slim: boolean, legacy: boolean): Layer[] {
 }
 
 function urlFor(src: string): string {
-  return `url("${src.replace(/"/g, "%22")}")`;
+  // Escape the characters that can terminate a CSS string, so a remote skin
+  // URL cannot inject extra declarations into the inline style.
+  const escaped = src
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/[\n\r\f]/g, "");
+  return `url("${escaped}")`;
 }
 
 function layerStyle(layer: Layer, image: string) {
@@ -117,7 +123,9 @@ function layerStyle(layer: Layer, image: string) {
     width: `${box.w * SCALE}px`,
     height: `${box.h * SCALE}px`,
     "background-image": image,
-    "background-size": `${64 * SCALE}px ${64 * SCALE}px`,
+    // `auto` height keeps skin pixels square for both 64×64 and legacy
+    // 64×32 textures instead of stretching a legacy skin to 512×512.
+    "background-size": `${64 * SCALE}px auto`,
     "background-position": `-${src.x * SCALE}px -${src.y * SCALE}px`,
   };
 }
@@ -197,7 +205,7 @@ export function SkinHead(props: SkinHeadProps) {
         class="skin-head__layer"
         style={{
           "background-image": urlFor(source()),
-          "background-size": `${8 * size()}px ${8 * size()}px`,
+          "background-size": `${8 * size()}px auto`,
           "background-position": `-${size()}px -${size()}px`,
         }}
       />
@@ -205,7 +213,7 @@ export function SkinHead(props: SkinHeadProps) {
         class="skin-head__layer skin-head__overlay"
         style={{
           "background-image": urlFor(source()),
-          "background-size": `${8 * size()}px ${8 * size()}px`,
+          "background-size": `${8 * size()}px auto`,
           "background-position": `-${5 * size()}px -${size()}px`,
         }}
       />
